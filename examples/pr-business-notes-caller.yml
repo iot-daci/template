@@ -1,0 +1,30 @@
+name: PR Business Notes
+
+on:
+  pull_request:
+    types: [opened, synchronize, edited, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 需要重新生成业务发布说明的 PR 编号
+        required: true
+        type: string
+
+jobs:
+  business-notes:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (!github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.actor != 'dependabot[bot]')
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    uses: iot-daci/template/.github/workflows/claude-pr-business-notes.yml@ghcr
+    with:
+      pr_number: ${{ inputs.pr_number || format('{0}', github.event.pull_request.number) }}
+      product_name: VPay
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
