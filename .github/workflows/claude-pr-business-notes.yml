@@ -155,7 +155,7 @@ jobs:
             const safeNotes = notes.replace(/<!--[\s\S]*?-->/g, '').replace(/@/g, '@\u200b');
             const body = [
               marker,
-              '## 业务发布说明',
+              `## 业务发布说明 · [PR #${pull_number}](${context.serverUrl}/${owner}/${repo}/pull/${pull_number})`,
               '> 根据当前 PR 自动生成，供商务确认；实际生效以版本发布为准。',
               `PR 状态：${status}`,
               safeNotes,

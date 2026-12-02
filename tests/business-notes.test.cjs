@@ -70,6 +70,7 @@ test('creates a marked business comment with commit evidence', async () => {
   assert.equal(result.writes[0].kind, 'create');
   assert.match(result.writes[0].body, /^<!-- claude-business-notes -->/);
   assert.match(result.writes[0].body, /abc123/);
+  assert.ok(result.writes[0].body.includes('## 业务发布说明 · [PR #12](https://github.com/org/vcard/pull/12)'));
 });
 
 test('updates only the marked GitHub Actions bot comment', async () => {
