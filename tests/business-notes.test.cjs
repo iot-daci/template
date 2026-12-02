@@ -12,7 +12,7 @@ const execute = new AsyncFunction('github', 'context', 'core', 'fetch', 'process
 
 async function run(options = {}) {
   const pr = {
-    state: 'open', draft: false, title: '卡片调整', body: '## Changelog\n无需持卡人',
+    state: 'open', merged: false, draft: false, title: '卡片调整', body: '## Changelog\n无需持卡人',
     head: { sha: 'abc123', repo: { full_name: 'org/vcard' } },
     base: { sha: 'base123' },
     ...options.pr,
@@ -22,8 +22,14 @@ async function run(options = {}) {
   let requests = 0;
   const github = {
     rest: {
-      pulls: { get: async () => ({ data: reads++ === 0 ? pr : { ...pr, ...options.latest } }) },
-      repos: { compareCommitsWithBasehead: async () => ({ data: options.diff ?? 'diff --git a/card b/card\n+anonymous' }) },
+      pulls: {
+        get: async params => {
+          if (params.mediaType?.format === 'diff') {
+            return { data: options.diff ?? 'diff --git a/card b/card\n+anonymous' };
+          }
+          return { data: reads++ === 0 ? pr : { ...pr, ...options.latest } };
+        },
+      },
       issues: {
         listComments: 'listComments',
         createComment: async value => writes.push({ kind: 'create', ...value }),
@@ -46,6 +52,7 @@ async function run(options = {}) {
   };
   try {
     await execute(github, {
+      eventName: options.eventName || 'pull_request',
       repo: { owner: 'org', repo: 'vcard' }, serverUrl: 'https://github.com', runId: 1,
     }, { info() {} }, fetch, {
       env: { PR_NUMBER: options.number || '12', PRODUCT_NAME: 'VCard', CLAUDE_MODEL: 'test-model' },
@@ -117,4 +124,33 @@ test('removes generated markers and prevents notification mentions', async () =>
   const result = await run({ notes: '变化 <!-- injected --> @team' });
   assert.ifError(result.error);
   assert.doesNotMatch(result.writes[0].body, /injected|@team/);
+});
+
+for (const merged of [false, true]) {
+  test(`manual run generates notes for ${merged ? 'merged' : 'closed unmerged'} PR`, async () => {
+    const result = await run({
+      eventName: 'workflow_dispatch', pr: { state: 'closed', merged },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.writes.length, 1);
+    assert.match(result.writes[0].body, merged ? /已合并（不代表已上线）/ : /已关闭（未合并，不代表已发布）/);
+  });
+}
+
+for (const latest of [{ state: 'open' }, { merged: true }]) {
+  test(`manual closed PR run skips changed status ${JSON.stringify(latest)}`, async () => {
+    const result = await run({
+      eventName: 'workflow_dispatch', pr: { state: 'closed' }, latest,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.requests, 1);
+    assert.deepEqual(result.writes, []);
+  });
+}
+
+test('automatic run still skips merged PR', async () => {
+  const result = await run({ pr: { state: 'closed', merged: true } });
+  assert.ifError(result.error);
+  assert.equal(result.requests, 0);
+  assert.deepEqual(result.writes, []);
 });
