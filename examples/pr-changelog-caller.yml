@@ -1,0 +1,19 @@
+name: PR Changelog on /changelog
+
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  changelog:
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.comment.user.type != 'Bot' &&
+      (github.event.comment.body == '/changelog' || startsWith(github.event.comment.body, '/changelog '))
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: iot-daci/template/.github/workflows/claude-pr-changelog.yml@ghcr
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}

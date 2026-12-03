@@ -10,6 +10,11 @@ on:
         required: true
         type: string
 
+      check_diff:
+        description: 分批核对代码差异（较慢，可能仅覆盖部分文件）
+        type: boolean
+        default: false
+
 jobs:
   business-notes:
     if: >-
@@ -23,6 +28,7 @@ jobs:
       issues: write
     uses: iot-daci/template/.github/workflows/claude-pr-business-notes.yml@ghcr
     with:
+      check_diff: ${{ github.event_name == 'workflow_dispatch' && inputs.check_diff == true }}
       pr_number: ${{ inputs.pr_number || format('{0}', github.event.pull_request.number) }}
       product_name: VPay
     secrets:
