@@ -141,3 +141,26 @@ test('accepts closed merged PR and neutralizes mentions', async () => {
   assert.ifError(result.error);
   assert.doesNotMatch(result.writes[0].body, /@team/);
 });
+
+
+for (const fence of ['```json', '```JSON', '```']) {
+  test(`accepts valid JSON wrapped in ${fence}`, async () => {
+    const raw = `  \n${fence}\n${JSON.stringify({ items: ['卡片功能调整'], uncertainties: [] })}\n\x60\x60\x60\n `;
+    const result = await run({ raw });
+    assert.ifError(result.error);
+    assert.match(result.writes[0].body, /卡片功能调整/);
+  });
+}
+
+for (const raw of [
+  '```json\n{"items":["变更"],"uncertainties":[]}\n```\n额外解释',
+  '```json\n{"items":["secret"],}\n```',
+  'null', '[]',
+]) {
+  test(`rejects invalid or ambiguous model output: ${JSON.stringify(raw)}`, async () => {
+    const result = await run({ raw });
+    assert.ok(result.error);
+    assert.deepEqual(result.writes, []);
+    assert.doesNotMatch(result.error.message, /secret/);
+  });
+}

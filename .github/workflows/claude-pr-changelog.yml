@@ -172,7 +172,19 @@ jobs:
               if (text.length > 20000) {
                 throw new Error('Claude 输出过长；原正文未修改');
               }
-              const output = JSON.parse(text);
+              // 模型可能忽略纯 JSON 要求；仅移除完整包裹的代码围栏，不猜测或修补 JSON。
+              const trimmed = text.trim();
+              const fenced = trimmed.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);
+              let output;
+              try {
+                output = JSON.parse(fenced ? fenced[1] : trimmed);
+              } catch {
+                // 不暴露原始模型输出，避免异常日志泄露提交中的敏感内容。
+                throw new Error('Claude 未返回有效 JSON；原正文未修改，请重新发送 /changelog');
+              }
+              if (!output || typeof output !== 'object' || Array.isArray(output)) {
+                throw new Error('Claude 输出必须为 JSON 对象；原正文未修改');
+              }
               for (const key of ['items', 'uncertainties']) {
                 if (!Array.isArray(output[key]) || output[key].length > 30 || output[key].some(item =>
                   typeof item !== 'string' || !item.trim() || item.length > 500 || /[\r\n<>]/.test(item))) {
