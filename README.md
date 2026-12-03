@@ -29,7 +29,7 @@ GitHub Actions 可复用 workflow 模板库。业务仓库通过 `workflow_call`
 | `auto-sync-gray.yml` | main + gray-* 分别合并到 gray 和 dev，无灰度分支则跳过 |
 | **`anxiaolong-scan.yml`** | **安小龙 AI 代码审计（打包源码 → 上传 → 轮询 → 下载结果 artifact）** |
 | **`claude-pr-review.yml`** | **PR Code Review（Claude，/review 触发，预先生成 diff 文件）** |
-| **`claude-pr-review-auto.yml`** | **PR Code Review（Claude，/review 触发，由 Claude 自行通过 gh 拉取 diff）** |
+| **`claude-pr-review-auto.yml`** | **旧入口兼容转发；新调用统一使用 claude-pr-review.yml** |
 | **`claude-feature-doc-review.yml`** | **Feature 设计文档审查（Claude，feature-* push 且 `dev-doc/docs` 变更时自动审核需求/技术方案）** |
 | **`api-auto-test.yml`** | **Python/pytest API 自动化测试**（可复用）：装依赖 → 注入 `.env`/mTLS 证书 → 跑测 → **Job Summary** + JUnit artifact |
 
@@ -242,51 +242,46 @@ jobs:
 
 ## Claude PR Review
 
-基于 [anthropics/claude-code-action@v1](https://github.com/anthropics/claude-code-action)，在 PR 中评论 **`/review`** 触发审查，结果以 **PR 评论** 呈现（不写 `claude-review-result.json`）。
+统一使用 `claude-pr-review.yml`。在 PR Conversation 新发 `/review` 评论，由具有仓库写权限的成员触发。
+仅支持打开的同仓 PR；`claude-pr-review-auto.yml` 暂保留为薄转发，已无独立审查逻辑。
 
-提供两种模板，按需选择：
+### 执行方式
 
-| 模板 | 说明 | 适用 |
-|------|------|------|
-| `claude-pr-review.yml` | workflow step 中预先 `gh pr diff` 写入 `.github/claude-pr-diff.patch`，Claude 直接读文件 | diff 较大或希望减少 Claude 调用 `gh` 的轮数 |
-| `claude-pr-review-auto.yml` | 不预先生成 diff，Claude 在容器内自行通过 `gh pr view` / `gh pr diff` 拉取 | 流程更简洁，无中间文件；小到中等 PR 推荐 |
+1. 鉴权并固定 head/base SHA，checkout 固定 head；按 merge-base → head 生成 diff。
+2. 按目录模块分批，每批最多约 40 KB（JSON 编码后），最多 8 批；大文件进一步切成片段。
+3. Claude 逐批审查，可定向阅读完整方法、调用方、接口、事务边界与测试，随后做跨模块复核。
+4. 只读模型任务将 JSON 报告写入临时目录；独立发布任务校验 manifest 哈希、报告格式与覆盖清单。
+5. 发布前再次检查 head/base 与 PR 状态；过期结果跳过。总结维护一条机器人评论，可选最多 8 条 Important 行内评论。
+
+`REVIEW.md` 和 `CLAUDE.md` 来自固定 base，PR 新增规则不作为权威。
+模型工具仅用于读取上下文和写报告，不执行 PR 代码或测试；bare 模式及 settings 禁用项目 hooks。
+覆盖范围由模型自报和脚本对照清单校验，不能保证模型审查质量，也不能替代测试。
+
+每个问题须带触发条件、实际影响、代码依据和位置；只报本次变更引入的问题。
+任何片段超预算、报告缺失/无效、跨模块复核未完成或模型任务失败，均标为审查未完成，发布部分结果并使发布任务失败。
+不得把“未完成”写成“无阻塞项”。仅完整审查且零 Important 时显示“在已审查范围未发现 Important”。
+二进制和无文本 diff 文件列为未覆盖。完整 manifest 和报告保留为 Actions artifact 7 天。
+
+行内评论绑定固定 head SHA，仅在新增行位置发布，其他位置的问题保留在总结中。
+重复 /review 更新总结；已发布行内 review 保留历史。GitHub API 无原子条件写入，最后检查与发布之间仍有短暂竞态窗口。
 
 ### 业务仓库接入
 
-1. 安装 [Claude GitHub App](https://github.com/apps/claude)
-2. Secret：`ANTHROPIC_API_KEY`（代理场景可加 `ANTHROPIC_BASE_URL`）
-3. 项目根目录添加 `REVIEW.md`（可从本库 [REVIEW.md](REVIEW.md) 复制）
-4. 复制其中一个 caller 到业务仓 `.github/workflows/pr-claude-review.yml`：
-   - [examples/claude-pr-review-caller.yml](examples/claude-pr-review-caller.yml)（预生成 diff 版）
-   - [examples/claude-pr-review-auto-caller.yml](examples/claude-pr-review-auto-caller.yml)（自动拉取 diff 版）
+配置 `ANTHROPIC_API_KEY`，可选代理 `ANTHROPIC_BASE_URL`；在目标 base 分支放置 `REVIEW.md`。
+复制 [examples/claude-pr-review-caller.yml](examples/claude-pr-review-caller.yml) 到业务仓默认分支，修改 template 仓路径。
+调用权限为 actions:read、contents:read、pull-requests:write、issues:write、id-token:write。
+模型 job 显式使用只读 GITHUB_TOKEN；发布 job 单独持有评论写权限。
+`track_progress` 仅为兼容旧调用而保留；进度在 Actions 展示，不提前写 PR 评论。
 
-```yaml
-on:
-  issue_comment:
-    types: [created]
+迁移时先发布 template 的 ghcr，再合并业务仓调用文件。旧 auto 入口仍会转到同一份实现，待所有调用方迁移后可删除。
+新版需要 Claude Code 支持 `--bare`、`--tools`、`--setting-sources` 等参数；已在本地 CLI 检查，线上 action/代理仍需首次联调。
 
-jobs:
-  claude-review:
-    if: |
-      github.event.issue.pull_request &&
-      github.event.comment.user.type != 'Bot' &&
-      (github.event.comment.body == '/review' || startsWith(github.event.comment.body, '/review '))
-    permissions:
-      contents: read
-      pull-requests: write
-      issues: write
-      id-token: write
-    uses: YOUR_ORG/template/.github/workflows/claude-pr-review.yml@ghcr
-    secrets:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-    with:
-      pr_number: ${{ github.event.issue.number }}
-      model: claude-sonnet-4-6
+本地验证：
+
+```sh
+python3 tests/review-prepare.test.py
+node --test tests/review-publish.test.cjs tests/review-snapshot.test.cjs
 ```
-
-将 `YOUR_ORG/template` 换成实际模板库路径。在 PR **Conversation** 发 `/review` 即可。
-
-**权限报错** `pull-requests: none`：caller job 须声明上面 `permissions`，且仓库 Actions 设为 **Read and write**。
 
 ## Claude Feature Doc Review
 
@@ -395,8 +390,8 @@ jobs:
 | `pr_number` | （必填） | `/review` 时传 `github.event.issue.number` |
 | `model` | `claude-sonnet-4-6` | 与 API/代理可用模型一致 |
 | `max_turns` | `50` | 对话轮数上限 |
-| `post_inline_comments` | `false` | `true` 发 diff 行内评论（耗轮数） |
-| `track_progress` | `true` | PR 上显示进度评论 |
+| `post_inline_comments` | `false` | 固定脚本发布最多 8 条 Important 行内评论，不消耗模型轮数 |
+| `track_progress` | `true` | 兼容旧参数；实际进度在 Actions 展示 |
 | `require_review_md` | `true` | 是否必须有 `REVIEW.md` |
 | `extra_review_instructions` | 空 | 追加审查说明 |
 
@@ -414,7 +409,7 @@ jobs:
 
 ### 常见问题
 
-- **`Reached maximum number of turns`**：`post_inline_comments: false`、增大 `max_turns`、或拆小 PR
+- **`Reached maximum number of turns`**：查看未覆盖范围，增大 `max_turns` 或拆小 PR；部分审查不能作为通过结论
 - **`403` 模型无权限**：在 `with` 中设置你有权限的 `model`
 - **评论无响应**：确认打在 PR 主对话且内容为 `/review` 或 `/review …` 开头
 

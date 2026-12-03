@@ -18,6 +18,7 @@ jobs:
         startsWith(github.event.comment.body, '/review ')
       )
     permissions:
+      actions: read
       contents: read
       pull-requests: write
       issues: write
@@ -31,4 +32,3 @@ jobs:
       model: claude-sonnet-4-6
       max_turns: 50
       post_inline_comments: false
-      track_progress: true
