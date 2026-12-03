@@ -29,7 +29,6 @@ GitHub Actions 可复用 workflow 模板库。业务仓库通过 `workflow_call`
 | `auto-sync-gray.yml` | main + gray-* 分别合并到 gray 和 dev，无灰度分支则跳过 |
 | **`anxiaolong-scan.yml`** | **安小龙 AI 代码审计（打包源码 → 上传 → 轮询 → 下载结果 artifact）** |
 | **`claude-pr-review.yml`** | **PR Code Review（Claude，/review 触发，预先生成 diff 文件）** |
-| **`claude-pr-review-auto.yml`** | **旧入口兼容转发；新调用统一使用 claude-pr-review.yml** |
 | **`claude-feature-doc-review.yml`** | **Feature 设计文档审查（Claude，feature-* push 且 `dev-doc/docs` 变更时自动审核需求/技术方案）** |
 | **`api-auto-test.yml`** | **Python/pytest API 自动化测试**（可复用）：装依赖 → 注入 `.env`/mTLS 证书 → 跑测 → **Job Summary** + JUnit artifact |
 
@@ -243,7 +242,7 @@ jobs:
 ## Claude PR Review
 
 统一使用 `claude-pr-review.yml`。在 PR Conversation 新发 `/review` 评论，由具有仓库写权限的成员触发。
-仅支持打开的同仓 PR；`claude-pr-review-auto.yml` 暂保留为薄转发，已无独立审查逻辑。
+仅支持打开的同仓 PR，代码审查只维护这一份公共 workflow。
 
 ### 执行方式
 
@@ -273,7 +272,7 @@ jobs:
 模型 job 显式使用只读 GITHUB_TOKEN；发布 job 单独持有评论写权限。
 `track_progress` 仅为兼容旧调用而保留；进度在 Actions 展示，不提前写 PR 评论。
 
-迁移时先发布 template 的 ghcr，再合并业务仓调用文件。旧 auto 入口仍会转到同一份实现，待所有调用方迁移后可删除。
+迁移时先将业务仓默认分支的调用切换到 `claude-pr-review.yml`，再发布删除旧入口的 template ghcr 版本，避免旧调用引用不存在的文件。
 新版需要 Claude Code 支持 `--bare`、`--tools`、`--setting-sources` 等参数；已在本地 CLI 检查，线上 action/代理仍需首次联调。
 
 本地验证：
