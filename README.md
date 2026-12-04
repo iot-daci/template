@@ -9,7 +9,7 @@ GitHub Actions 可复用 workflow 模板库。业务仓库通过 `workflow_call`
 | `java.yml` / `java-17.yml` | Java 应用构建与 Docker 镜像；**main 构建成功后**追加 `changelog.md` |
 | `java-lib.yml` / `java-lib-17.yml` | Java 库构建与部署 |
 | `js.yml` | 前端构建与 Docker 镜像；**main 构建成功后**追加 `changelog.md` |
-| `notify-image.yml` | 构建后在关联 PR 评论 Docker 镜像 tag（由 java/js/docker 等调用；不再写 changelog.md） |
+| `publish-release.yml` | 构建后在关联 PR 评论 Docker 镜像 tag（由 java/js/docker 等调用；不再写 changelog.md） |
 | `actions/validate-pr` | 一次校验 PR 标题（`type(scope): subject`）+ 非空 `## Changelog`；Ruleset 勾 **`PR Check`** |
 | **`unit-tests.yml`** | **PR 单测**（可复用）：`language=java\|js\|go`；只应由 PR→main caller 调用 |
 | `actions/java-unit-test` | Java 单测 + JaCoCo |
@@ -97,7 +97,7 @@ sudo chown -R <runner-user>:<runner-user> /home/<runner-user>/actions-runner/_wo
 
 ## Build 后镜像通知（main）
 
-`java.yml` / `java-17.yml` / `js.yml` / `docker.yml` / `cpp.yml` 在 **build 成功、当前分支为 `main`，且 `generate_changelog` 为 true（默认；兼容旧参数名）** 时，会调用 `notify-image.yml`：
+`java.yml` / `java-17.yml` / `js.yml` / `docker.yml` / `cpp.yml` 在 **build 成功、当前分支为 `main`，且 `generate_changelog` 为 true（默认；兼容旧参数名）** 时，会调用 `publish-release.yml`：
 
 1. 用 merge commit / SHA 查找关联已合并 PR  
 2. 在该 PR 下发表（或更新）一条 **sticky 评论**，写明完整镜像名 / tag / `docker pull`  
@@ -267,7 +267,10 @@ jobs:
 ### 业务仓库接入
 
 配置 `ANTHROPIC_API_KEY`，可选代理 `ANTHROPIC_BASE_URL`；在目标 base 分支放置 `REVIEW.md`。
-复制 [examples/claude-pr-review-caller.yml](examples/claude-pr-review-caller.yml) 到业务仓默认分支，修改 template 仓路径。
+复制 [examples/pr-commands-caller.yml](examples/pr-commands-caller.yml) 到业务仓默认分支的 `.github/workflows/pr-commands.yml`，修改 template 仓路径。
+同一入口按 `/review`、`/summary` 分别调用审查与改动总结模板；普通评论的两个 job 均跳过。
+迁移时在同一个提交中删除 `pr-claude-review-on-comment.yml` 和 `pr-changelog-on-comment.yml`，避免重复触发。
+入口不设置全局并发取消，各模板按命令类型与 PR 分组，因此两种指令不会互相取消。
 调用权限为 actions:read、contents:read、pull-requests:write、issues:write、id-token:write。
 模型 job 显式使用只读 GITHUB_TOKEN；发布 job 单独持有评论写权限。
 `track_progress` 仅为兼容旧调用而保留；进度在 Actions 展示，不提前写 PR 评论。
@@ -506,3 +509,7 @@ vcard、vpay、foundation-platform 无需修改即可保留原有 runner。
 调用方设置 `skip_tests: true` 时，所有 Maven 安装、构建及发布步骤传入
 `-DskipTests=true -Dmaven.test.skip=true`，同时跳过测试源码编译和测试执行。
 此参数不会跳过 `src/main/java` 的编译，包括作为依赖发布的测试支持组件。
+
+## 单 PR 镜像发布说明
+
+镜像构建成功后，`publish-release.yml` 在关联 PR 发布镜像版本与 Release Notes，详见 [接入与行为说明](examples/image-release-notes.md)。

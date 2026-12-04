@@ -1,5 +1,5 @@
 # 复制到业务仓；真源：standard-spec-rules/ai-spec/snippets/pull_request_template.md
-# 配套：validate-pr（PR Check）+ notify-image.yml（构建后评论镜像）
+# 配套：validate-pr（PR Check）+ publish-release.yml（构建后评论镜像）
 
 <!--
 【PR 标题】= 进 main 的 commit（强制 squash），必须：

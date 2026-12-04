@@ -49,6 +49,11 @@ runs:
                 else:
                     print(f"OK: PR title = {title}")
 
+        # AI 生成内容不参与人工 Changelog 校验，即使其中出现同名标题。
+        body = re.sub(r"<!-- AI-SUMMARY-START -->.*?(?:<!-- AI-SUMMARY-END -->|$)",
+                      "", body, flags=re.S)
+        body = re.sub(r"<!--.*?(?:-->|$)", "", body, flags=re.S)
+
         # --- 2. ## Changelog ---
         if not body.strip():
             errors.append(
@@ -58,7 +63,7 @@ runs:
         elif not re.search(r"(?im)^##\s+changelog\s*$", body):
             errors.append(
                 "Missing '## Changelog' heading in PR description.\n"
-                "CI appends this section to changelog.md after merge to main."
+                "Write the human-maintained release notes; AI Summary cannot replace them."
             )
         else:
             lines = body.splitlines()

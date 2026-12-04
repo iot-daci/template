@@ -1,18 +1,19 @@
-// 验证 /changelog 仅按 diff 维护评论，绝不改写开发者正文或分析 commitlog。
+// 验证 /summary 仅更新标记区块，保留其余正文，不分析 commitlog。
 const { readFileSync } = require('node:fs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const workflow = readFileSync(path.join(__dirname, '../.github/workflows/claude-pr-changelog.yml'), 'utf8');
+const workflow = readFileSync(path.join(__dirname, '../.github/workflows/claude-pr-summary.yml'), 'utf8');
 const script = workflow.split('          script: |\n')[1].split('\n').map(line => line.slice(12)).join('\n');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const execute = new AsyncFunction('github', 'context', 'core', 'fetch', 'process', script);
 const file = (filename = 'api/Card.java', patch = '@@ -1 +1 @@\n-required\n+optional') => ({ filename, patch, status: 'modified' });
 
 async function run(options = {}) {
+  const marked = content => `手写说明\n## Summary\n<!-- AI-SUMMARY-START -->\n${content}\n<!-- AI-SUMMARY-END -->\n## Test plan\n- 保留`;
   const pr = {
     head: { sha: 'head' }, base: { sha: 'base' }, title: 'PR', state: 'open', merged: false,
-    body: '## Changelog\n- 开卡调整\n## Test plan\n- 保留', changed_files: 1, ...options.pr,
+    body: marked('old AI text'), changed_files: 1, ...options.pr,
   };
   const writes = [];
   const sources = [];
@@ -30,7 +31,7 @@ async function run(options = {}) {
         }
         return { data: (options.files || [file()]).slice((page - 1) * 100, page * 100) };
       },
-      update: async () => { throw new Error('MUST NEVER UPDATE PR BODY'); },
+      update: async value => writes.push({ kind: 'body', ...value }),
       listCommits: async () => { throw new Error('MUST NEVER READ COMMITLOG'); },
     },
     issues: {
@@ -45,7 +46,7 @@ async function run(options = {}) {
   const context = {
     repo: { owner: 'org', repo: 'repo' }, eventName: 'issue_comment', serverUrl: 'https://github.com', runId: 1,
     payload: { action: 'created', issue: { number: 12, pull_request: {} },
-      comment: { body: '/changelog', user: { login: 'developer', type: 'User' } }, ...options.event },
+      comment: { body: '/summary', user: { login: 'developer', type: 'User' } }, ...options.event },
   };
   const fetch = async (url, request) => {
     calls++;
@@ -66,33 +67,27 @@ async function run(options = {}) {
   }
 }
 
-test('creates diff based comment without changing PR body', async () => {
+test('updates only marked body block from diff', async () => {
   const result = await run();
   assert.ifError(result.error);
   assert.equal(result.writes.length, 1);
-  assert.equal(result.writes[0].kind, 'create');
-  assert.match(result.writes[0].body, /^<!-- claude-pr-changelog -->/);
-  assert.match(result.writes[0].body, /## Changelog · \[PR #12\]/);
-  assert.equal(result.sources[0].changelog, '- 开卡调整');
+  assert.equal(result.writes[0].kind, 'body');
+  assert.match(result.writes[0].body, /^手写说明\n## Summary\n<!-- AI-SUMMARY-START -->/);
+  assert.ok(result.writes[0].body.endsWith('<!-- AI-SUMMARY-END -->\n## Test plan\n- 保留'));
+  assert.doesNotMatch(result.writes[0].body, /old AI text/);
+  assert.match(result.writes[0].body, /## AI 变更摘要（自动生成，勿手动修改） · \[PR #12\]/);
+  assert.equal(result.sources[0].summary, undefined);
   assert.equal(result.sources[0].fragments[0].patch, file().patch);
 });
 
-test('updates only own marked comment; leaves old business notes and human comments untouched', async () => {
-  const result = await run({ comments: [
-    { id: 1, body: '<!-- claude-pr-changelog -->', user: { type: 'User', login: 'developer' } },
-    { id: 2, body: '<!-- claude-business-notes -->', user: { type: 'Bot', login: 'github-actions[bot]' } },
-    { id: 3, body: '<!-- claude-pr-changelog -->', user: { type: 'Bot', login: 'github-actions[bot]' } },
-  ] });
-  assert.ifError(result.error);
-  assert.equal(result.writes[0].kind, 'update');
-  assert.equal(result.writes[0].comment_id, 3);
-});
-
-for (const body of [null, '', '## Test plan\n- 测试', '## Changelog\n-']) {
-  test(`diff analysis works without developer changelog: ${JSON.stringify(body)}`, async () => {
+for (const body of [null, '', '## Summary\n-',
+  '<!-- AI-SUMMARY-END --><!-- AI-SUMMARY-START -->',
+  '<!-- AI-SUMMARY-START --><!-- AI-SUMMARY-START --><!-- AI-SUMMARY-END -->']) {
+  test(`invalid marker layout preserves body: ${JSON.stringify(body)}`, async () => {
     const result = await run({ pr: { body } });
-    assert.ifError(result.error);
-    assert.equal(result.writes.length, 1);
+    assert.ok(result.error);
+    assert.deepEqual(result.writes, []);
+    assert.deepEqual(result.sources, []);
   });
 }
 
@@ -107,8 +102,8 @@ for (const permission of ['read', 'triage', 'none']) {
 
 for (const event of [
   { action: 'edited' }, { issue: { number: 1 } },
-  { comment: { body: '/changelog malicious', user: { type: 'User' } } },
-  { comment: { body: '/changelog', user: { type: 'Bot' } } },
+  { comment: { body: '/summary malicious', user: { type: 'User' } } },
+  { comment: { body: '/summary', user: { type: 'Bot' } } },
 ]) {
   test(`ignores invalid command ${JSON.stringify(event)}`, async () => {
     const result = await run({ event });
@@ -122,7 +117,7 @@ for (const options of [
   { filesError: true }, { apiError: true }, { stopReason: 'max_tokens' }, { text: '' },
   { files: [{ filename: 'binary.png' }] },
 ]) {
-  test(`retains previous comment when no analysis succeeds: ${JSON.stringify(options)}`, async () => {
+  test(`retains previous body when no analysis succeeds: ${JSON.stringify(options)}`, async () => {
     const result = await run(options);
     assert.ok(result.error);
     assert.deepEqual(result.writes, []);
@@ -209,4 +204,29 @@ test('coverage counts only distinct files in successful batches', async () => {
   assert.ifError(result.error);
   assert.match(result.writes[0].body, /PR 共 3 个变更文件；获取 3 个文件；实际分析涉及 1 个文件/);
   assert.match(result.writes[0].body, /涉及文件不代表该文件全部片段已覆盖/);
+});
+
+
+test('repeated runs replace block instead of appending content', async () => {
+  const first = await run();
+  const second = await run({ pr: { body: first.writes[0].body } });
+  assert.ifError(second.error);
+  assert.equal(second.writes[0].body, first.writes[0].body);
+});
+
+test('filters image diffs even when the API supplies text patch', async () => {
+  const result = await run({ files: [file(), file('logo.svg')] });
+  assert.ifError(result.error);
+  assert.equal(result.sources[0].fragments.length, 1);
+});
+
+
+test('preserves human changelog exactly when replacing AI summary', async () => {
+  const prefix = '## Changelog\n- 人工确认的发布说明\n\n<!-- AI-SUMMARY-START -->';
+  const suffix = '<!-- AI-SUMMARY-END -->\n\n## Test plan\n- 测试记录';
+  const result = await run({ pr: { body: prefix + '\n旧 AI 内容\n' + suffix } });
+  assert.ifError(result.error);
+  assert.ok(result.writes[0].body.startsWith(prefix));
+  assert.ok(result.writes[0].body.endsWith(suffix));
+  assert.doesNotMatch(result.writes[0].body, /旧 AI 内容/);
 });
