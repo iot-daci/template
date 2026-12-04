@@ -190,3 +190,23 @@ test('removes generated hidden markers and neutralizes mentions', async () => {
   assert.ifError(result.error);
   assert.doesNotMatch(result.writes[0].body, /injected|@team/);
 });
+
+
+test('labels PR diff separately from head/base snapshot and omits PR status', async () => {
+  const result = await run({ pr: { head: { sha: '1234567890' }, base: { sha: 'abcdef0123' } } });
+  assert.ifError(result.error);
+  const body = result.writes[0].body;
+  assert.match(body, /分析对象：\[PR #12 的文件变更\]\(https:\/\/github.com\/org\/repo\/pull\/12\/files\)/);
+  assert.ok(body.includes('生成时版本：head [1234567](https://github.com/org/repo/commit/1234567890)'));
+  assert.ok(body.includes('base [abcdef0](https://github.com/org/repo/commit/abcdef0123)'));
+  assert.doesNotMatch(body, /PR 状态：|生成依据：提交/);
+});
+
+test('coverage counts only distinct files in successful batches', async () => {
+  const result = await run({ pr: { changed_files: 3 }, files: [
+    file('api/large.java', 'x'.repeat(40000)), file('pnpm-lock.yaml'), { filename: 'binary.png' },
+  ], failCall: 1 });
+  assert.ifError(result.error);
+  assert.match(result.writes[0].body, /PR 共 3 个变更文件；获取 3 个文件；实际分析涉及 1 个文件/);
+  assert.match(result.writes[0].body, /涉及文件不代表该文件全部片段已覆盖/);
+});

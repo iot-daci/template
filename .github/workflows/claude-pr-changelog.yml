@@ -86,12 +86,6 @@ jobs:
               }
             }
             const changelog = changelogLines.join('\n').trim();
-            let status = '打开中（尚未合并）';
-            if (pr.merged) {
-              status = '已合并（不代表已上线）';
-            } else if (pr.state === 'closed') {
-              status = '已关闭（未合并，不代表已发布）';
-            }
             if (Buffer.byteLength(changelog, 'utf8') > 30000) {
               throw new Error('开发者 Changelog 超过 30 KB，请精简后重试；原评论未修改');
             }
@@ -140,6 +134,7 @@ jobs:
               const skipped = [];
               const summaries = [];
               let files = [];
+              const reviewedFiles = new Set();
               let reviewedChunks = 0;
               let plannedChunks = 0;
               let incomplete = false;
@@ -222,6 +217,9 @@ jobs:
                       changelog, fragments: batches[i],
                     }), Math.min(45000, deadline - Date.now()), 5000));
                     reviewedChunks += batches[i].length;
+                    for (const entry of batches[i]) {
+                      reviewedFiles.add(entry.file);
+                    }
                   } catch {
                     incomplete = true;
                     for (const entry of batches[i]) {
@@ -255,7 +253,7 @@ jobs:
               const coverage = skipped.slice(0, 40).map(value => `- ${safePath(value)}`).join('\n');
               audit = [
                 '### 分析范围',
-                `${scope}：获取 ${files.length} 个文件，成功核对 ${reviewedChunks}/${plannedChunks} 个片段。`,
+                `${scope}：PR 共 ${Number.isInteger(pr.changed_files) ? pr.changed_files : '未知数量的'} 个变更文件；获取 ${files.length} 个文件；实际分析涉及 ${reviewedFiles.size} 个文件、成功核对 ${reviewedChunks}/${plannedChunks} 个片段（涉及文件不代表该文件全部片段已覆盖）。`,
                 findings,
                 skipped.length ? `未覆盖范围（${skipped.length} 项）：\n${coverage}` : '',
                 skipped.length > 40 ? `另有 ${skipped.length - 40} 项未展示，请结合 PR 文件清单确认。` : '',
@@ -286,9 +284,10 @@ jobs:
               marker,
               `## Changelog · [PR #${pull_number}](${context.serverUrl}/${owner}/${repo}/pull/${pull_number})`,
               '> 基于 PR diff 的 AI 改动总结，仅供核查，不修改开发者的 Changelog；已合并不代表已上线。',
-              `PR 状态：${status}`,
+              `分析对象：[PR #${pull_number} 的文件变更](${context.serverUrl}/${owner}/${repo}/pull/${pull_number}/files)（整个 PR 的净变化，并非仅最后一次提交）。`,
               safeNotes,
-              `生成依据：提交 ${pr.head.sha} · [运行记录](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId})`,
+              `生成时版本：head [${pr.head.sha.slice(0, 7)}](${context.serverUrl}/${owner}/${repo}/commit/${pr.head.sha}) · base [${pr.base.sha.slice(0, 7)}](${context.serverUrl}/${owner}/${repo}/commit/${pr.base.sha})`,
+              `[运行记录](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId})`,
             ].join('\n\n');
             if (body.length > 60000) {
               throw new Error('生成评论过长，原评论保留');
