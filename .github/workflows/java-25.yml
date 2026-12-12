@@ -22,6 +22,11 @@ on:
         type: string
         required: false
         default: ""
+      revision:
+        description: 可选的 Maven revision 覆盖值
+        type: string
+        required: false
+        default: ""
       projects:
         description: 可选的 Maven 模块选择器，指定后同时构建所需的源码依赖
         type: string
@@ -82,12 +87,16 @@ jobs:
       - name: Build package
         working-directory: ${{ inputs.workdir }}
         env:
+          MAVEN_REVISION: ${{ inputs.revision }}
           MAVEN_PROJECTS: ${{ inputs.projects }}
           SKIP_TESTS: ${{ inputs.skip_tests }}
         run: |
           set --
           if [ -n "$MAVEN_PROJECTS" ]; then
             set -- -pl "$MAVEN_PROJECTS" -am
+          fi
+          if [ -n "$MAVEN_REVISION" ]; then
+            set -- "$@" "-Drevision=$MAVEN_REVISION" -U
           fi
           mvn -B -ntp "$@" verify -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS"
 
