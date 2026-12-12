@@ -22,6 +22,11 @@ on:
         type: string
         required: false
         default: ""
+      update_snapshots:
+        description: 构建前检查 SNAPSHOT 依赖更新
+        type: boolean
+        required: false
+        default: false
       revision:
         description: 可选的 Maven revision 覆盖值
         type: string
@@ -87,6 +92,7 @@ jobs:
       - name: Build package
         working-directory: ${{ inputs.workdir }}
         env:
+          UPDATE_SNAPSHOTS: ${{ inputs.update_snapshots }}
           MAVEN_REVISION: ${{ inputs.revision }}
           MAVEN_PROJECTS: ${{ inputs.projects }}
           SKIP_TESTS: ${{ inputs.skip_tests }}
@@ -97,6 +103,9 @@ jobs:
           fi
           if [ -n "$MAVEN_REVISION" ]; then
             set -- "$@" "-Drevision=$MAVEN_REVISION" -U
+          fi
+          if [ "$UPDATE_SNAPSHOTS" = true ] && [ -z "$MAVEN_REVISION" ]; then
+            set -- "$@" -U
           fi
           mvn -B -ntp "$@" verify -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS"
 
