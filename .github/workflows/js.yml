@@ -8,6 +8,19 @@ on:
         required: false
         default: "ubicloud-standard-2"
         description: "Runner label for this workflow"
+      node_version:
+        type: string
+        required: false
+        default: "24"
+      pnpm_version:
+        type: string
+        required: false
+        default: "10.32.1"
+      npm_scope:
+        description: GitHub npm scope；留空使用当前仓库 owner
+        type: string
+        required: false
+        default: ""
       workdir:
         type: string
         required: false
@@ -45,16 +58,9 @@ jobs:
       contents: read
       packages: write
     runs-on: ${{ inputs.runner }}
-    container:
-      image: lzk90s/js-develop-env:alpine
-      volumes:
-        - /root/.m2:/root/.m2
     env:
-      NPM_CONFIG_USERCONFIG: /root/.npmrc
-      NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}
-      NPM_REGISTRY: https://packages.aliyun.com/637eea4f126bcb821717c7ff/npm/npm-registry/
-      npm_config_cache: /root/.npm
-      npm_config_store_dir: /root/.npm
+      NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN || secrets.GH_TOKEN }}
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN || secrets.GH_TOKEN }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -67,47 +73,33 @@ jobs:
           repository_owner: ${{ github.repository_owner }}
           registry_token: ${{ secrets.GH_TOKEN }}
 
-      - name: Cache JS dependencies
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          registry-url: https://npm.pkg.github.com
+          scope: ${{ inputs.npm_scope || github.repository_owner }}
+
+      - name: Cache JS downloads
         uses: actions/cache@v6
         with:
-          path: /root/.npm
-          key: ${{ runner.os }}-js-${{ inputs.docker_image }}-${{ hashFiles('**/pnpm-lock.yaml', '**/package-lock.json', '**/yarn.lock') }}
+          path: |
+            ~/.npm
+            ~/.cache/pnpm
+          key: ${{ runner.os }}-${{ runner.arch }}-js-v2-node${{ inputs.node_version }}-pnpm${{ inputs.pnpm_version }}-${{ hashFiles('**/package.json', '**/pnpm-lock.yaml', '**/package-lock.json', '**/yarn.lock') }}
           restore-keys: |
-            ${{ runner.os }}-js-${{ inputs.docker_image }}-
-            ${{ runner.os }}-js-
+            ${{ runner.os }}-${{ runner.arch }}-js-v2-node${{ inputs.node_version }}-pnpm${{ inputs.pnpm_version }}-
+            ${{ runner.os }}-${{ runner.arch }}-js-v2-node${{ inputs.node_version }}-
+
+      - name: Install pnpm
+        run: |
+          npm install --global "pnpm@${{ inputs.pnpm_version }}" --registry=https://registry.npmjs.org --prefer-offline
+          # npx 调用其他 pnpm 版本时也复用同一 store 根目录。
+          pnpm config set store-dir "$HOME/.cache/pnpm" --global
 
       - name: Get Node version
         id: node-version
-        run: |
-          NODE_VERSION=$(node --version)
-          echo "Node version: $NODE_VERSION"
-          echo "NODE_VERSION=$NODE_VERSION" >> "$GITHUB_ENV"
-          echo "value=$NODE_VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Init builder env
-        run: init_env.sh
-
-      - name: Configure npm registry auth
-        run: |
-          mkdir -p /root/.npm
-          if [ -z "${NPM_AUTH_TOKEN}" ]; then
-            echo "NPM_AUTH_TOKEN not set, skip registry auth; keep store-dir=/root/.npm"
-          else
-            REGISTRY_HOST="${NPM_REGISTRY#https://}"
-            REGISTRY_HOST="${REGISTRY_HOST%/}"
-            printf '%s\n' \
-              "registry=${NPM_REGISTRY}" \
-              "always-auth=true" \
-              "//${REGISTRY_HOST}/:_authToken=${NPM_AUTH_TOKEN}" \
-              "cache=/root/.npm" \
-              "store-dir=/root/.npm" \
-              "strict-peer-dependencies=false" \
-              "auto-install-peers=true" \
-              > /root/.npmrc
-            echo "Configured npm registry auth"
-          fi
-          pnpm config set store-dir /root/.npm >/dev/null 2>&1 || true
-          npm config set cache /root/.npm >/dev/null 2>&1 || true
+        run: echo "value=$(node --version)" >> "$GITHUB_OUTPUT"
 
       - name: Build package
         env:
@@ -131,10 +123,6 @@ jobs:
           build_version: ${{ steps.prep.outputs.version }}
           job_status: ${{ job.status }}
           extra_lines: "- Node Version: `${{ steps.node-version.outputs.value }}`"
-
-      - name: Fix workspace permissions
-        if: always()
-        uses: iot-daci/template/.github/actions/fix-workspace-permissions@ghcr
 
     outputs:
       version: ${{ steps.prep.outputs.version }}

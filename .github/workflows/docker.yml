@@ -43,10 +43,6 @@ jobs:
       contents: read
       packages: write
     runs-on: ${{ inputs.runner }}
-    container:
-      image: lzk90s/java-develop-env:maven3-openjdk11
-      volumes:
-        - /root/.m2:/root/.m2
     defaults:
       run:
         working-directory: ${{ inputs.workdir }}
@@ -61,9 +57,6 @@ jobs:
           docker_image: ${{ inputs.docker_image }}
           repository_owner: ${{ github.repository_owner }}
           registry_token: ${{ secrets.GH_TOKEN }}
-
-      - name: Init builder env
-        run: init_env.sh
 
       - name: Build and push docker
         uses: iot-daci/template/.github/actions/docker-build-push@ghcr
@@ -81,10 +74,6 @@ jobs:
           build_version: ${{ steps.prep.outputs.version }}
           job_status: ${{ job.status }}
           success_headline: Docker image built successfully!
-
-      - name: Fix workspace permissions
-        if: always()
-        uses: iot-daci/template/.github/actions/fix-workspace-permissions@ghcr
 
     outputs:
       version: ${{ steps.prep.outputs.version }}

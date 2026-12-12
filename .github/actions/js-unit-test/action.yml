@@ -38,11 +38,40 @@ runs:
       uses: actions/setup-node@v4
       with:
         node-version: ${{ inputs.node_version }}
+        registry-url: https://npm.pkg.github.com
+        scope: ${{ github.repository_owner }}
+
+    - name: Cache JS downloads
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.npm
+          ~/.cache/pnpm
+          ~/.cache/node/corepack
+          ~/.cache/yarn
+        key: ${{ runner.os }}-${{ runner.arch }}-js-test-v2-node${{ inputs.node_version }}-${{ inputs.package_manager }}-${{ hashFiles('**/package.json', '**/pnpm-lock.yaml', '**/package-lock.json', '**/yarn.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-js-test-v2-node${{ inputs.node_version }}-${{ inputs.package_manager }}-
+          ${{ runner.os }}-${{ runner.arch }}-js-test-v2-node${{ inputs.node_version }}-
+
+    - name: Set package manager cache paths
+      shell: bash
+      run: |
+        echo "COREPACK_HOME=$HOME/.cache/node/corepack" >> "$GITHUB_ENV"
+        echo "YARN_CACHE_FOLDER=$HOME/.cache/yarn" >> "$GITHUB_ENV"
 
     - name: Enable corepack (pnpm/yarn)
       if: inputs.package_manager == 'pnpm' || inputs.package_manager == 'yarn'
       shell: bash
-      run: corepack enable
+      run: |
+        npm install --global corepack@0.34.5 --registry=https://registry.npmjs.org --prefer-offline
+        corepack enable
+
+    - name: Configure pnpm store
+      if: inputs.package_manager == 'pnpm'
+      shell: bash
+      working-directory: ${{ inputs.workdir }}
+      run: pnpm config set store-dir "$HOME/.cache/pnpm" --global
 
     - name: Install dependencies
       shell: bash

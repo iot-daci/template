@@ -48,6 +48,15 @@ on:
         type: string
         required: false
         default: ""
+    secrets:
+      MAVEN_AUTH_TOKEN:
+        description: 跨仓库 Maven 包读取凭证；留空使用当前仓库 GITHUB_TOKEN
+        required: false
+      MAVEN_USERNAME:
+        description: Maven token 所属用户；留空使用触发用户
+        required: false
+      NPM_AUTH_TOKEN:
+        required: false
 
 concurrency:
   group: unit-tests-${{ inputs.language }}-${{ github.workflow }}-${{ inputs.ref || github.ref }}-${{ inputs.workdir }}
@@ -73,10 +82,9 @@ jobs:
     needs: validate
     name: ${{ inputs.ref != '' && format('Unit tests java ({0})', inputs.ref) || 'Unit tests (java)' }}
     runs-on: ${{ inputs.runner }}
-    container:
-      image: lzk90s/java-develop-env:maven3-openjdk17
-      volumes:
-        - /root/.m2:/root/.m2
+    env:
+      MAVEN_AUTH_TOKEN: ${{ secrets.MAVEN_AUTH_TOKEN || github.token }}
+      MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME || github.actor }}
     steps:
       - uses: iot-daci/template/.github/actions/java-unit-test@ghcr
         with:
@@ -85,15 +93,14 @@ jobs:
           checkout_ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
           ref_label: ${{ inputs.ref }}
 
-      - name: Fix workspace permissions
-        if: always()
-        uses: iot-daci/template/.github/actions/fix-workspace-permissions@ghcr
-
   js:
     if: inputs.language == 'js'
     needs: validate
     name: ${{ inputs.ref != '' && format('Unit tests js ({0})', inputs.ref) || 'Unit tests (js)' }}
     runs-on: ${{ inputs.runner }}
+    env:
+      NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN || github.token }}
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN || github.token }}
     steps:
       - uses: iot-daci/template/.github/actions/js-unit-test@ghcr
         with:

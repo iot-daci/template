@@ -212,9 +212,27 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Resolve Claude CLI version
+        if: steps.docs.outputs.has_changes == 'true'
+        id: claude-version
+        run: |
+          VERSION=$(npm view @anthropic-ai/claude-code version)
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Claude CLI downloads
+        if: steps.docs.outputs.has_changes == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-${{ runner.arch }}-node22-claude-cli-${{ steps.claude-version.outputs.value }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node22-claude-cli-
+
       - name: Install Claude Code CLI
         if: steps.docs.outputs.has_changes == 'true'
-        run: npm install -g @anthropic-ai/claude-code
+        env:
+          CLAUDE_VERSION: ${{ steps.claude-version.outputs.value }}
+        run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION" --prefer-offline
 
       - name: Prepare review prompt
         if: steps.docs.outputs.has_changes == 'true'

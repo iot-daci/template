@@ -1,5 +1,5 @@
 name: Docker build and push
-description: 标准 linux/amd64 build-push（registry inline cache）
+description: 标准 linux/amd64 build-push（registry 多阶段缓存）
 
 inputs:
   context:
@@ -36,9 +36,14 @@ runs:
         platforms: ${{ inputs.platforms }}
         build-args: ${{ inputs.build_args }}
         cache-from: |
+          type=registry,ref=${{ env.IMAGE }}:buildcache-${{ env.IMAGE_TAG }}
+          type=registry,ref=${{ env.IMAGE }}:buildcache-${{ env.CACHE_TAG_FALLBACK }}
           type=registry,ref=${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
           type=registry,ref=${{ env.IMAGE }}:${{ env.CACHE_TAG_FALLBACK }}
-        cache-to: type=inline
+        # 独立缓存保留多阶段中间层；PR 只读已有缓存，不写远端缓存 tag。
+        cache-to: |
+          type=inline
+          ${{ github.event_name != 'pull_request' && format('type=registry,ref={0}:buildcache-{1},mode=max,ignore-error=true', env.IMAGE, env.IMAGE_TAG) || '' }}
         push: ${{ github.event_name != 'pull_request' }}
         tags: ${{ inputs.tags }}
         labels: ${{ inputs.labels }}

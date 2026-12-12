@@ -28,6 +28,13 @@ on:
         type: string
         required: false
         default: ""
+    secrets:
+      MAVEN_AUTH_TOKEN:
+        description: 跨仓库 Maven 包读取凭证；留空使用当前仓库 GITHUB_TOKEN
+        required: false
+      MAVEN_USERNAME:
+        description: Maven token 所属用户；留空使用触发用户
+        required: false
 
 jobs:
   publish:
@@ -36,6 +43,8 @@ jobs:
       contents: read
       packages: write
     env:
+      MAVEN_AUTH_TOKEN: ${{ secrets.MAVEN_AUTH_TOKEN || github.token }}
+      MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME || github.actor }}
       MAVEN_REVISION: ${{ inputs.revision }}
     steps:
       - uses: actions/checkout@v7
@@ -44,14 +53,13 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+          cache-dependency-path: '**/pom.xml'
           server-id: github
-          server-username: GITHUB_ACTOR
-          server-password: GITHUB_TOKEN
+          server-username: MAVEN_USERNAME
+          server-password: MAVEN_AUTH_TOKEN
       - name: Bootstrap BOM
         if: inputs.bootstrap_workdir != ''
         working-directory: ${{ inputs.bootstrap_workdir }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set --
           if [ -n "$MAVEN_REVISION" ]; then
@@ -61,8 +69,6 @@ jobs:
 
       - name: Publish to GitHub Packages
         working-directory: ${{ inputs.workdir }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set --
           if [ -n "$MAVEN_REVISION" ]; then

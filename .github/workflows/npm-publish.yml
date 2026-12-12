@@ -8,6 +8,19 @@ on:
         required: false
         default: "ubicloud-standard-2"
         description: "Runner label for this workflow"
+      node_version:
+        type: string
+        required: false
+        default: "24"
+      pnpm_version:
+        type: string
+        required: false
+        default: "10.32.1"
+      npm_scope:
+        description: GitHub npm scope；留空使用当前仓库 owner
+        type: string
+        required: false
+        default: ""
       workdir:
         type: string
         required: false
@@ -29,7 +42,7 @@ on:
       registry_url:
         type: string
         required: false
-        default: "https://packages.aliyun.com/637eea4f126bcb821717c7ff/npm/npm-registry/"
+        default: "https://npm.pkg.github.com"
     secrets:
       NPM_AUTH_TOKEN:
         required: true
@@ -37,37 +50,42 @@ on:
 jobs:
   publish:
     runs-on: ${{ inputs.runner }}
-    container:
-      image: lzk90s/js-develop-env:alpine
-      volumes:
-        - /root/.m2:/root/.m2
     defaults:
       run:
         working-directory: ${{ inputs.workdir }}
+    permissions:
+      contents: read
+      packages: write
     env:
-      NPM_CONFIG_USERCONFIG: /root/.npmrc
+      NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Init npm env
-        run: init_env.sh
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          registry-url: ${{ inputs.registry_url }}
+          scope: ${{ inputs.npm_scope || github.repository_owner }}
 
-      - name: Configure npm registry auth
-        env:
-          NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}
+      - name: Cache JS downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/pnpm
+          key: ${{ runner.os }}-${{ runner.arch }}-js-v2-node${{ inputs.node_version }}-pnpm${{ inputs.pnpm_version }}-${{ hashFiles('**/package.json', '**/pnpm-lock.yaml', '**/package-lock.json', '**/yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-js-v2-node${{ inputs.node_version }}-pnpm${{ inputs.pnpm_version }}-
+            ${{ runner.os }}-${{ runner.arch }}-js-v2-node${{ inputs.node_version }}-
+
+      - name: Install pnpm
         run: |
-          REGISTRY="${{ inputs.registry_url }}"
-          REGISTRY_HOST="${REGISTRY#https://}"
-          REGISTRY_HOST="${REGISTRY_HOST%/}"
-          printf '%s\n' \
-            "registry=${REGISTRY}" \
-            "always-auth=true" \
-            "//${REGISTRY_HOST}/:_authToken=${NPM_AUTH_TOKEN}" \
-            "cache=/root/.npm" \
-            "store-dir=/root/.npm" \
-            > /root/.npmrc
-          echo "Configured registry=${REGISTRY}"
+          npm install --global "pnpm@${{ inputs.pnpm_version }}" --registry=https://registry.npmjs.org --prefer-offline
+          # npx 调用其他 pnpm 版本时也复用同一 store 根目录。
+          pnpm config set store-dir "$HOME/.cache/pnpm" --global
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -82,7 +100,7 @@ jobs:
           echo "package=${PKG} version=${VERSION}"
 
           if [ "${{ inputs.skip_if_exists }}" = "true" ]; then
-            if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+            if npm view "${PKG}@${VERSION}" version --registry="${{ inputs.registry_url }}" >/dev/null 2>&1; then
               echo "${PKG}@${VERSION} already published, skip"
               exit 0
             fi
@@ -91,15 +109,5 @@ jobs:
           if [ -n "${{ inputs.publish_command }}" ]; then
             ${{ inputs.publish_command }}
           else
-            pnpm -C "${{ inputs.package_path }}" publish --no-git-checks
+            pnpm -C "${{ inputs.package_path }}" publish --no-git-checks --registry="${{ inputs.registry_url }}"
           fi
-
-      # self-hosted + container：容器 root 写入 workspace，改回 runner 用户，避免下次 checkout EACCES
-      - name: Fix workspace permissions
-        if: always() && runner.environment == 'self-hosted'
-        run: |
-          if [ -z "${RUNNER_UID:-}" ] || [ -z "${RUNNER_GID:-}" ]; then
-            echo "::warning::RUNNER_UID/RUNNER_GID not set in actions-runner .env — skip chown (see template/README.md)"
-            exit 0
-          fi
-          chown -R "${RUNNER_UID}:${RUNNER_GID}" "$GITHUB_WORKSPACE"

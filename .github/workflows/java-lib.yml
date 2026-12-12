@@ -20,15 +20,29 @@ on:
         type: string
         required: false
         default: .
+      bootstrap_workdir:
+        description: 可选的独立 BOM 目录，先安装以解析聚合工程
+        type: string
+        required: false
+        default: ""
+    secrets:
+      MAVEN_AUTH_TOKEN:
+        description: 跨仓库 Maven 包读取凭证；留空使用当前仓库 GITHUB_TOKEN
+        required: false
+      MAVEN_USERNAME:
+        description: Maven token 所属用户；留空使用触发用户
+        required: false
 
 jobs:
   build:
     name: Build & deploy
     runs-on: ${{ inputs.runner }}
-    container:
-      image: lzk90s/java-develop-env:maven3-openjdk11
-      volumes:
-        - /root/.m2:/root/.m2
+    permissions:
+      contents: read
+      packages: write
+    env:
+      MAVEN_AUTH_TOKEN: ${{ secrets.MAVEN_AUTH_TOKEN || github.token }}
+      MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME || github.actor }}
     steps:
 
       # 拉取代码
@@ -43,28 +57,38 @@ jobs:
       - name: Set env.BRANCH
         run: echo "BRANCH=$(echo $GITHUB_REF | cut -d'/' -f 3)" >> $GITHUB_ENV
 
-      # 获取缓存路径
-      - name: Get cache directory path
-        id: mvn-cache-dir-path
-        run: echo "dir=/root/.m2" >>$GITHUB_OUTPUT
-
-      # 挂载缓存
-      - name: Use cache
-        uses: actions/cache@v6
+      - name: Set up Java 11 and GitHub Packages
+        uses: actions/setup-java@v4
         with:
-          path: ${{ steps.mvn-cache-dir-path.outputs.dir }}
-          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
-          restore-keys: |
-            ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
-            ${{ runner.os }}-m2-
+          distribution: temurin
+          java-version: '11'
+          cache: maven
+          cache-dependency-path: '**/pom.xml'
+          server-id: github
+          server-username: MAVEN_USERNAME
+          server-password: MAVEN_AUTH_TOKEN
 
-      # 初始化构建env
-      - name: Init builder env
-        run: init_env.sh
+      - name: Bootstrap BOM
+        if: inputs.bootstrap_workdir != ''
+        working-directory: ${{ inputs.bootstrap_workdir }}
+        run: mvn -B -ntp install -Dmaven.test.skip=true
 
       # 编译部署maven
       - name: Build maven and deploy
-        run: cd ${{ inputs.workdir }} && mvn -Dmaven.test.skip=true -B ${{ inputs.lifecycle }} ${{ inputs.modules }}
+        working-directory: ${{ inputs.workdir }}
+        env:
+          MAVEN_LIFECYCLE: ${{ inputs.lifecycle }}
+          MAVEN_MODULES: ${{ inputs.modules }}
+          MAVEN_REPOSITORY: ${{ github.repository }}
+        run: |
+          # 固定 deploy 插件版本，使用 GitHub Packages 支持的 id::url 格式。
+          if [ "$MAVEN_LIFECYCLE" = deploy ]; then
+            set -- install org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy
+          else
+            set -- "$MAVEN_LIFECYCLE"
+          fi
+          mvn -B -ntp -U -Dmaven.test.skip=true "$@" $MAVEN_MODULES \
+            "-DaltDeploymentRepository=github::https://maven.pkg.github.com/${MAVEN_REPOSITORY}"
 
       - name: Summary
         if: always()
@@ -99,13 +123,3 @@ jobs:
           if [ "$JOB_STATUS" = "success" ]; then
             echo "📦 Library deployed to Maven repository." >> $GITHUB_STEP_SUMMARY
           fi
-
-      # self-hosted + container：容器 root 写入 workspace，改回 runner 用户，避免下次 checkout EACCES
-      - name: Fix workspace permissions
-        if: always() && runner.environment == 'self-hosted'
-        run: |
-          if [ -z "${RUNNER_UID:-}" ] || [ -z "${RUNNER_GID:-}" ]; then
-            echo "::warning::RUNNER_UID/RUNNER_GID not set in actions-runner .env — skip chown (see template/README.md)"
-            exit 0
-          fi
-          chown -R "${RUNNER_UID}:${RUNNER_GID}" "$GITHUB_WORKSPACE"

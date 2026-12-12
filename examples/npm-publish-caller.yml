@@ -17,10 +17,13 @@ on:
 
 jobs:
   publish:
+    permissions:
+      contents: read
+      packages: write
     uses: iot-daci/template/.github/workflows/npm-publish.yml@ghcr
     with:
       workdir: admin-portal
       package_path: packages/admin-core
       publish_command: pnpm publish:admin-core
     secrets:
-      NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}  # 必填：阿里云 npm token
+      NPM_AUTH_TOKEN: ${{ secrets.NPM_AUTH_TOKEN }}  # 必填：有包发布权限的 GitHub token

@@ -26,25 +26,32 @@ runs:
       with:
         ref: ${{ inputs.checkout_ref }}
 
-    - name: Use Maven cache
-      uses: actions/cache@v6
-      with:
-        path: /root/.m2
-        key: ${{ runner.os }}-m2-${{ github.job }}-${{ hashFiles('**/pom.xml') }}-${{ github.run_id }}
-        restore-keys: |
-          ${{ runner.os }}-m2-
-          ${{ runner.os }}-m2
-
-    - name: Init builder env
+    - name: Configure Maven credentials
       shell: bash
-      run: init_env.sh
+      env:
+        PACKAGES_TOKEN: ${{ env.MAVEN_AUTH_TOKEN || github.token }}
+        PACKAGES_USERNAME: ${{ env.MAVEN_USERNAME || github.actor }}
+      run: |
+        echo "MAVEN_AUTH_TOKEN=$PACKAGES_TOKEN" >> "$GITHUB_ENV"
+        echo "MAVEN_USERNAME=$PACKAGES_USERNAME" >> "$GITHUB_ENV"
+
+    - name: Set up Java 17 and GitHub Packages
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+        cache: maven
+        cache-dependency-path: '**/pom.xml'
+        server-id: github
+        server-username: MAVEN_USERNAME
+        server-password: MAVEN_AUTH_TOKEN
 
     - name: Run unit tests with JaCoCo
       shell: bash
       env:
         WORKDIR: ${{ inputs.workdir }}
         MODULES: ${{ inputs.modules }}
-      run: cd "$WORKDIR" && mvn -B clean test $MODULES
+      run: cd "$WORKDIR" && mvn -B -ntp -U clean test $MODULES
 
     - name: JaCoCo coverage summary
       if: always() && !cancelled()

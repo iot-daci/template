@@ -18,11 +18,11 @@ GitHub Actions 可复用 workflow 模板库。业务仓库通过 `workflow_call`
 | `actions/java-spotbugs` | SpotBugs（可选；默认不挂在 unit-tests 上） |
 | `actions/resolve-docker-image` | 解析 registry / 镜像名 / tag |
 | `actions/docker-build-prep` | 登录 registry、timestamp、metadata、QEMU/Buildx |
-| `actions/docker-build-push` | 标准 build-push（inline registry cache） |
+| `actions/docker-build-push` | 标准 build-push（registry 多阶段缓存 + inline cache） |
 | `actions/build-job-summary` | 构建 Job Summary |
 | `actions/fix-workspace-permissions` | self-hosted container chown workspace |
 | `docker.yml` | Docker 镜像构建；**main 构建成功后**追加 `changelog.md` |
-| `npm-publish.yml` | npm 包发布（pnpm monorepo，阿里云私服） |
+| `npm-publish.yml` | npm 包发布（pnpm monorepo，GitHub Packages） |
 | `cpp.yml` | C++ 构建与 Docker 镜像；**main 构建成功后**追加 `changelog.md` |
 | `artifact-zip.yml` | 产物打包 |
 | `auto-sync-features.yml` | 多 feature 分支合并到 dev（可配置 pattern、重建 dev） |
@@ -31,6 +31,30 @@ GitHub Actions 可复用 workflow 模板库。业务仓库通过 `workflow_call`
 | **`claude-pr-review.yml`** | **PR Code Review（Claude，/review 触发，预先生成 diff 文件）** |
 | **`claude-feature-doc-review.yml`** | **Feature 设计文档审查（Claude，feature-* push 且 `dev-doc/docs` 变更时自动审核需求/技术方案）** |
 | **`api-auto-test.yml`** | **Python/pytest API 自动化测试**（可复用）：装依赖 → 注入 `.env`/mTLS 证书 → 跑测 → **Job Summary** + JUnit artifact |
+
+## 构建环境与包仓库
+
+Java / JS workflow 直接在 Ubuntu runner 上运行，通过官方 `actions/setup-java`（Temurin 11/17/25）和 `actions/setup-node`（默认 Node 24）安装运行时。runner 需提供 Maven 3、Docker 和 Python 3；GitHub-hosted Ubuntu 与当前 Ubuntu runner 可满足此要求。纯 Docker 构建无需 Java 容器；C++ 使用官方 `gcc:14-bookworm`，单独安装 Docker 客户端。
+
+不再依赖私有开发镜像、`init_env.sh` 或镜像内置的私服账号。Maven 仅缓存依赖仓库；Node 仅缓存下载内容，不缓存认证配置。
+
+### Maven 发布与下载
+
+- `java-lib*.yml` 发布到 `https://maven.pkg.github.com/<调用方仓库 owner>/<repo>`，server id 固定为 `github`。
+- 应用 POM 的 `<repositories>` 指向实际的平台包仓库。GitHub Packages 不代理 Maven Central；第三方依赖仍从 Central 下载。
+- 当前仓库发布默认使用 `github.token`，caller 需 `contents: read` 和 `packages: write`。
+- 跨仓库下载传入 `MAVEN_AUTH_TOKEN`（具有源包读取权限的 classic PAT，例如现有 `GH_TOKEN`）；`MAVEN_USERNAME` 为该 token 所属用户，未设置时回退 `github.actor`。两者必须匹配；组织 SSO 需授权该 token。
+- 单测模板同样接受这两个 secret。没有源包权限的 token 无法通过添加 `packages: read` 获得其他私有仓库的访问权限。
+- 本机使用 [examples/maven-settings.xml](examples/maven-settings.xml)，设置 `MAVEN_USERNAME` / `MAVEN_AUTH_TOKEN` 后通过 `mvn -s <该文件> ...` 构建。旧 settings 若有 `mirrorOf=*`，须移除或排除 `github`，否则请求仍会被导向旧源。
+
+### 首次迁移顺序
+
+1. 发布 template 的 `ghcr` 分支。
+2. 更新 foundation-platform 并运行其 `yudao-server.yml`，将当前版本的父 POM、BOM、框架及 API 发布到 GitHub Packages；`maven.deploy.skip` 仍控制不发布的应用模块。
+3. 发布 foundation 的 npm 包（包括新的 `@vbiz-forge/openapi-doc@1.1.3`）。
+4. 在 vpay/vcard 配置能读取 foundation 包的 `GH_TOKEN` 和对应的 `MAVEN_USERNAME`，再更新消费端并运行构建。
+
+迁移不会自动复制旧私服历史版本。消费端仍使用 POM 中的既有版本号；没有提前发布到新源的版本会构建失败。OpenAPI 消费端通过 npm alias 保留 `@foundation/openapi-doc` 的导入路径，固定引用新的 GitHub 包。旧源的锁文件已移除，首次发布后可在消费端执行 `npm install` 生成新锁文件。
 
 ## Self-hosted runner（container job 权限）
 
@@ -69,11 +93,27 @@ DOCKER_PASSWORD=your-acr-pass
 
 ### Docker Buildx 缓存
 
-使用 **inline cache**（`cache-to: type=inline`），从同镜像的 **分支 tag / main tag** 读取（`cache-from: type=registry,ref=…`）。缓存元数据随镜像 push 一并写入，无单独 cache export 步骤。
+共享 `docker-build-push` 同时导出 inline cache 和 registry `mode=max` 缓存，后者保留多阶段构建的中间层。读取顺序为当前分支 `buildcache-<tag>`、备用分支 `buildcache-main`，再读取旧镜像上的 inline cache，升级期间可复用已有缓存。PR 仅读取缓存；普通构建更新自己的缓存 tag。缓存导出失败不影响已构建镜像的发布。
+
+### 各 CI 缓存覆盖
+
+| CI | 缓存内容与失效依据 |
+| --- | --- |
+| Java 11/17/25 应用、库发布、单测、SpotBugs | `setup-java` 的 Maven 仓库缓存，以全部 `pom.xml` 为依赖指纹，使用官方恢复策略；SNAPSHOT 仍检查更新 |
+| JS 构建、npm 发布 | 在安装 pnpm 前恢复 npm 下载缓存和固定 pnpm store；按 OS、架构、Node/pnpm 版本、manifest/lockfile 定位，锁文件变更可回退到同工具版本的缓存 |
+| JS 单测 | 缓存 npm、pnpm store、Corepack 包管理器下载及 Yarn 缓存；安装和测试仍正常执行 |
+| Docker（Java/JS/C++/纯 Docker 共用） | 当前分支及备用分支的 registry 多阶段缓存，加已有 inline cache |
+| C++ | `/cache` 与 ccache；按 GCC 版本、OS/架构、镜像名和提交生成新键，恢复最近一次同工具链缓存；编译器内容参与 ccache 校验 |
+| Go 单测 | `setup-go` 缓存模块下载和构建结果，依赖指纹为工程 `go.sum` |
+| Python API 测试 | `setup-python` 缓存 pip 下载，依赖指纹为指定 requirements 文件 |
+| 文档审查 CLI | npm 下载缓存按实际 CLI 版本和 Node 22、OS/架构更新；没有文档改动时跳过安装与缓存步骤 |
+| PR 校验、评论、分支同步、ZIP 打包 | 没有需要跨运行复用的依赖安装阶段，直接执行 |
+
+缓存命中后仍执行依赖安装校验和构建，不缓存认证文件或用旧 `dist`/`target` 代替当前源码构建。首次运行通常为冷缓存；实际命中率和耗时在 Actions 的 cache 日志及 C++ 的 `Compiler cache statistics` 步骤查看。
 
 带 `container:` 的 job 在容器内以 root 写 workspace；self-hosted 的 `_work` 目录会跨 job 保留，下次 checkout 可能出现 `Permission denied`。
 
-各 workflow 在 job 末尾有 **Fix workspace permissions**（仅 `runner.environment == 'self-hosted'` 时执行），将 `$GITHUB_WORKSPACE` chown 回 runner 用户。GitHub-hosted runner 跳过此步。
+仍使用容器的 C++ workflow 在 job 末尾有 **Fix workspace permissions**（仅 `runner.environment == 'self-hosted'` 时执行），将 `$GITHUB_WORKSPACE` chown 回 runner 用户。GitHub-hosted runner 跳过此步。
 
 **每台 self-hosted runner** 在 `actions-runner/.env` 追加（UID/GID 用该机器上 runner 服务用户的实际值）：
 
@@ -353,13 +393,13 @@ jobs:
 
 ## npm 包发布
 
-基于 `lzk90s/js-develop-env:alpine`（内置 `/root/.npmrc`），发布 pnpm monorepo 中的单个 package。
+使用官方 `setup-node` 和显式安装的 pnpm 发布包；私有 scope 指向 GitHub Packages，公共依赖保持从 npmjs 下载。
 
 ### 业务仓库接入
 
 1. 复制 [examples/npm-publish-caller.yml](examples/npm-publish-caller.yml) 到业务仓 `.github/workflows/`
 2. 按需修改 `paths`、`workdir`、`package_path`、`publish_command`
-3. Secret **`NPM_AUTH_TOKEN`**（必填）：阿里云 npm auth token；workflow 会在 publish 前写入 `/root/.npmrc`（字面量 token，避免 pnpm OIDC 回退失败）
+3. Secret **`NPM_AUTH_TOKEN`**（必填）：有目标包发布权限的 GitHub token；认证文件由 `setup-node` 生成，凭证通过环境变量注入
 
 ```yaml
 jobs:
@@ -379,11 +419,13 @@ jobs:
 | `package_path` | （必填） | package 相对路径，用于读 `package.json` 做版本检查 |
 | `publish_command` | 空 | 自定义发布命令；空则 `pnpm -C <package_path> publish --no-git-checks` |
 | `skip_if_exists` | `true` | 同版本已存在则跳过 |
-| `registry_url` | 阿里云 npm 私服 | publish / npm view 使用的 registry |
+| `registry_url` | `https://npm.pkg.github.com` | publish / npm view 使用的 registry |
+| `npm_scope` | 调用方仓库 owner | 私有包 scope，其他包仍使用 npmjs |
+| `node_version` / `pnpm_version` | `24` / `10.32.1` | 官方 Node 版本与 pnpm 版本 |
 
 | secret | 必填 | 说明 |
 |--------|------|------|
-| `NPM_AUTH_TOKEN` | 是 | 阿里云 npm auth token |
+| `NPM_AUTH_TOKEN` | 是 | 有包发布权限的 GitHub token |
 
 ### 可选参数
 
