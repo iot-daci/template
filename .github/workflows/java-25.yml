@@ -22,6 +22,11 @@ on:
         type: string
         required: false
         default: ""
+      projects:
+        description: 可选的 Maven 模块选择器，指定后同时构建所需的源码依赖
+        type: string
+        required: false
+        default: ""
       docker_context:
         type: string
         required: false
@@ -76,7 +81,15 @@ jobs:
 
       - name: Build package
         working-directory: ${{ inputs.workdir }}
-        run: mvn -B -ntp verify -DskipTests=${{ inputs.skip_tests }} -Dmaven.test.skip=${{ inputs.skip_tests }}
+        env:
+          MAVEN_PROJECTS: ${{ inputs.projects }}
+          SKIP_TESTS: ${{ inputs.skip_tests }}
+        run: |
+          set --
+          if [ -n "$MAVEN_PROJECTS" ]; then
+            set -- -pl "$MAVEN_PROJECTS" -am
+          fi
+          mvn -B -ntp "$@" verify -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS"
 
       - name: Build and push docker
         uses: iot-daci/template/.github/actions/docker-build-push@ghcr
