@@ -25,14 +25,14 @@ def run_maven_step(script, **variables):
         text=True,
         capture_output=True,
         check=True,
-        env={**os.environ, **variables},
+        env={**os.environ, 'SKIP_TESTS': 'true', 'UPDATE_SNAPSHOTS': 'true', 'MAVEN_REVISION': '', 'MAVEN_LIFECYCLE': 'package', **variables},
     )
     return result.stdout.splitlines()
 
 
 class RegistryBuildTests(unittest.TestCase):
     def test_java_library_deploy_uses_current_repository(self):
-        for name in ['java-lib.yml', 'java-lib-17.yml']:
+        for name in ['java-lib.yml']:
             with self.subTest(workflow=name):
                 steps = workflow(name)['jobs']['build']['steps']
                 script = next(s['run'] for s in steps if s['name'] == 'Build maven and deploy')
@@ -49,15 +49,15 @@ class RegistryBuildTests(unittest.TestCase):
                 self.assertIn('-U', args)
 
     def test_non_deploy_lifecycle_does_not_publish(self):
-        for name in ['java-lib.yml', 'java-lib-17.yml']:
+        for name in ['java-lib.yml']:
             steps = workflow(name)['jobs']['build']['steps']
             script = next(s['run'] for s in steps if s['name'] == 'Build maven and deploy')
             args = run_maven_step(script, MAVEN_LIFECYCLE='verify', MAVEN_MODULES='', MAVEN_REPOSITORY='example/platform')
             self.assertIn('verify', args)
             self.assertFalse(any('maven-deploy-plugin' in arg for arg in args))
 
-    def test_java25_snapshot_and_reactor_options_remain_compatible(self):
-        script = next(s['run'] for s in workflow('java-25.yml')['jobs']['build']['steps'] if s['name'] == 'Build package')
+    def test_java_snapshot_and_reactor_options_remain_compatible(self):
+        script = next(s['run'] for s in workflow('java.yml')['jobs']['build']['steps'] if s['name'] == 'Build package')
         for projects in ['', 'mart-server/mart-starter']:
             for revision in ['', '1-SNAPSHOT']:
                 for update in ['true', 'false']:
@@ -66,8 +66,37 @@ class RegistryBuildTests(unittest.TestCase):
                     self.assertEqual('-am' in args, bool(projects))
                     self.assertEqual('-Drevision=1-SNAPSHOT' in args, bool(revision))
 
+    def test_application_lifecycle_and_test_switch(self):
+        steps = workflow('java.yml')['jobs']['build']['steps']
+        script = next(s['run'] for s in steps if s['name'] == 'Build package')
+        for lifecycle in ['package', 'verify']:
+            for skip in ['true', 'false']:
+                args = run_maven_step(
+                    script, MAVEN_LIFECYCLE=lifecycle, SKIP_TESTS=skip,
+                    MAVEN_PROJECTS='', MAVEN_REVISION='', UPDATE_SNAPSHOTS='true',
+                )
+                self.assertIn(lifecycle, args)
+                self.assertIn('-DskipTests=' + skip, args)
+                self.assertIn('-Dmaven.test.skip=' + skip, args)
+
+    def test_library_bootstrap_and_publish_share_revision_and_test_switch(self):
+        steps = workflow('java-lib.yml')['jobs']['build']['steps']
+        for name in ['Bootstrap BOM', 'Build maven and deploy']:
+            script = next(s['run'] for s in steps if s['name'] == name)
+            for revision in ['', '1-SNAPSHOT']:
+                for skip in ['true', 'false']:
+                    args = run_maven_step(
+                        script, MAVEN_LIFECYCLE='deploy', MAVEN_MODULES='',
+                        MAVEN_REPOSITORY='example/platform', MAVEN_REVISION=revision,
+                        SKIP_TESTS=skip, UPDATE_SNAPSHOTS='false',
+                    )
+                    self.assertEqual('-Drevision=1-SNAPSHOT' in args, bool(revision))
+                    self.assertIn('-DskipTests=' + skip, args)
+                    self.assertIn('-Dmaven.test.skip=' + skip, args)
+                    self.assertNotIn('-U', args)
+
     def test_java_auth_is_external_and_cache_excludes_settings(self):
-        for name in ['java.yml', 'java-17.yml', 'java-25.yml', 'java-lib.yml', 'java-lib-17.yml', 'java-lib-25.yml']:
+        for name in ['java.yml', 'java-lib.yml']:
             with self.subTest(workflow=name):
                 data = workflow(name)
                 job = next(job for job in data['jobs'].values() if 'steps' in job)
@@ -77,6 +106,7 @@ class RegistryBuildTests(unittest.TestCase):
                 self.assertEqual(setup['with']['server-id'], 'github')
                 self.assertEqual(setup['with']['server-password'], 'MAVEN_AUTH_TOKEN')
                 self.assertEqual(setup['with']['cache'], 'maven')
+                self.assertEqual(setup['with']['java-version'], '${{ inputs.java_version }}')
                 self.assertFalse(any(s.get('with', {}).get('path') in ['/root/.m2', '~/.m2'] for s in job['steps']))
 
     def test_node_uses_scoped_registry_and_public_package_manager_install(self):

@@ -3,6 +3,21 @@ name: build java exe
 on:
   workflow_call:
     inputs:
+      java_version:
+        description: Temurin JDK 版本
+        type: string
+        required: false
+        default: '11'
+      lifecycle:
+        description: Maven 构建阶段
+        type: string
+        required: false
+        default: package
+      skip_tests:
+        description: 跳过测试源码编译和测试执行
+        type: boolean
+        required: false
+        default: true
       runner:
         type: string
         required: false
@@ -12,6 +27,21 @@ on:
         type: string
         required: false
         default: "."
+      update_snapshots:
+        description: 构建前检查 SNAPSHOT 依赖更新
+        type: boolean
+        required: false
+        default: true
+      revision:
+        description: 可选的 Maven revision 覆盖值
+        type: string
+        required: false
+        default: ""
+      projects:
+        description: 可选的 Maven 模块选择器，指定后同时构建所需的源码依赖
+        type: string
+        required: false
+        default: ""
       docker_context:
         type: string
         required: false
@@ -61,11 +91,11 @@ jobs:
           repository_owner: ${{ github.repository_owner }}
           registry_token: ${{ secrets.GH_TOKEN }}
 
-      - name: Set up Java 11 and GitHub Packages
+      - name: Set up Java and GitHub Packages
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '11'
+          java-version: ${{ inputs.java_version }}
           cache: maven
           cache-dependency-path: '**/pom.xml'
           server-id: github
@@ -73,7 +103,25 @@ jobs:
           server-password: MAVEN_AUTH_TOKEN
 
       - name: Build package
-        run: cd ${{ inputs.workdir }} && mvn -U -ntp -Dmaven.test.skip=true -B package
+        working-directory: ${{ inputs.workdir }}
+        env:
+          MAVEN_LIFECYCLE: ${{ inputs.lifecycle }}
+          UPDATE_SNAPSHOTS: ${{ inputs.update_snapshots }}
+          MAVEN_REVISION: ${{ inputs.revision }}
+          MAVEN_PROJECTS: ${{ inputs.projects }}
+          SKIP_TESTS: ${{ inputs.skip_tests }}
+        run: |
+          set --
+          if [ -n "$MAVEN_PROJECTS" ]; then
+            set -- -pl "$MAVEN_PROJECTS" -am
+          fi
+          if [ -n "$MAVEN_REVISION" ]; then
+            set -- "$@" "-Drevision=$MAVEN_REVISION" -U
+          fi
+          if [ "$UPDATE_SNAPSHOTS" = true ] && [ -z "$MAVEN_REVISION" ]; then
+            set -- "$@" -U
+          fi
+          mvn -B -ntp "$@" "$MAVEN_LIFECYCLE" -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS"
 
       - name: Build and push docker
         uses: iot-daci/template/.github/actions/docker-build-push@ghcr

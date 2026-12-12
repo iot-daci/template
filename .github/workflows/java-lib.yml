@@ -3,6 +3,26 @@ name: build java lib
 on:
   workflow_call:
     inputs:
+      java_version:
+        description: Temurin JDK 版本
+        type: string
+        required: false
+        default: '11'
+      skip_tests:
+        description: 跳过测试源码编译和测试执行
+        type: boolean
+        required: false
+        default: true
+      revision:
+        description: 可选的 Maven revision 覆盖值，BOM 和平台使用同一版本
+        type: string
+        required: false
+        default: ""
+      update_snapshots:
+        description: 构建前检查 SNAPSHOT 依赖更新
+        type: boolean
+        required: false
+        default: true
       runner:
         type: string
         required: false
@@ -41,6 +61,9 @@ jobs:
       contents: read
       packages: write
     env:
+      MAVEN_REVISION: ${{ inputs.revision }}
+      SKIP_TESTS: ${{ inputs.skip_tests }}
+      UPDATE_SNAPSHOTS: ${{ inputs.update_snapshots }}
       MAVEN_AUTH_TOKEN: ${{ secrets.MAVEN_AUTH_TOKEN || github.token }}
       MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME || github.actor }}
     steps:
@@ -57,11 +80,11 @@ jobs:
       - name: Set env.BRANCH
         run: echo "BRANCH=$(echo $GITHUB_REF | cut -d'/' -f 3)" >> $GITHUB_ENV
 
-      - name: Set up Java 11 and GitHub Packages
+      - name: Set up Java and GitHub Packages
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '11'
+          java-version: ${{ inputs.java_version }}
           cache: maven
           cache-dependency-path: '**/pom.xml'
           server-id: github
@@ -71,7 +94,12 @@ jobs:
       - name: Bootstrap BOM
         if: inputs.bootstrap_workdir != ''
         working-directory: ${{ inputs.bootstrap_workdir }}
-        run: mvn -B -ntp install -Dmaven.test.skip=true
+        run: |
+          set --
+          if [ -n "$MAVEN_REVISION" ]; then
+            set -- "-Drevision=$MAVEN_REVISION"
+          fi
+          mvn -B -ntp "$@" install -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS"
 
       # 编译部署maven
       - name: Build maven and deploy
@@ -87,7 +115,13 @@ jobs:
           else
             set -- "$MAVEN_LIFECYCLE"
           fi
-          mvn -B -ntp -U -Dmaven.test.skip=true "$@" $MAVEN_MODULES \
+          if [ -n "$MAVEN_REVISION" ]; then
+            set -- "$@" "-Drevision=$MAVEN_REVISION"
+          fi
+          if [ "$UPDATE_SNAPSHOTS" = true ]; then
+            set -- "$@" -U
+          fi
+          mvn -B -ntp -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS" "$@" $MAVEN_MODULES \
             "-DaltDeploymentRepository=github::https://maven.pkg.github.com/${MAVEN_REPOSITORY}"
 
       - name: Summary

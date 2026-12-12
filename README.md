@@ -6,8 +6,8 @@ GitHub Actions 可复用 workflow 模板库。业务仓库通过 `workflow_call`
 
 | 文件 | 说明 |
 |------|------|
-| `java.yml` / `java-17.yml` | Java 应用构建与 Docker 镜像；**main 构建成功后**追加 `changelog.md` |
-| `java-lib.yml` / `java-lib-17.yml` | Java 库构建与部署 |
+| `java.yml` | Java 应用构建与 Docker 镜像；通过 `java_version` 选择 JDK，main 构建成功后在关联 PR 评论镜像信息 |
+| `java-lib.yml` | Java 库构建与部署 |
 | `js.yml` | 前端构建与 Docker 镜像；**main 构建成功后**追加 `changelog.md` |
 | `publish-release.yml` | 构建后在关联 PR 评论 Docker 镜像 tag（由 java/js/docker 等调用；不再写 changelog.md） |
 | `actions/validate-pr` | 一次校验 PR 标题（`type(scope): subject`）+ 非空 `## Changelog`；Ruleset 勾 **`PR Check`** |
@@ -34,7 +34,7 @@ GitHub Actions 可复用 workflow 模板库。业务仓库通过 `workflow_call`
 
 ## 构建环境与包仓库
 
-Java / JS workflow 直接在 Ubuntu runner 上运行，通过官方 `actions/setup-java`（Temurin 11/17/25）和 `actions/setup-node`（默认 Node 24）安装运行时。runner 需提供 Maven 3、Docker 和 Python 3；GitHub-hosted Ubuntu 与当前 Ubuntu runner 可满足此要求。纯 Docker 构建无需 Java 容器；C++ 使用官方 `gcc:14-bookworm`，单独安装 Docker 客户端。
+Java / JS workflow 直接在 Ubuntu runner 上运行，通过官方 `actions/setup-java`（Temurin 11/17/25）和 `actions/setup-node`（默认 Node 24）安装运行时。runner 需提供 Maven、Docker 和 Python 3；GitHub-hosted Ubuntu 与当前 Ubuntu runner 可满足此要求。纯 Docker 构建无需 Java 容器；C++ 使用官方 `gcc:14-bookworm`，单独安装 Docker 客户端。
 
 不再依赖私有开发镜像、`init_env.sh` 或镜像内置的私服账号。Maven 仅缓存依赖仓库；Node 仅缓存下载内容，不缓存认证配置。
 
@@ -137,7 +137,7 @@ sudo chown -R <runner-user>:<runner-user> /home/<runner-user>/actions-runner/_wo
 
 ## Build 后镜像通知（main）
 
-`java.yml` / `java-17.yml` / `js.yml` / `docker.yml` / `cpp.yml` 在 **build 成功、当前分支为 `main`，且 `generate_changelog` 为 true（默认；兼容旧参数名）** 时，会调用 `publish-release.yml`：
+`java.yml` / `js.yml` / `docker.yml` / `cpp.yml` 在 **build 成功、当前分支为 `main`，且 `generate_changelog` 为 true（默认；兼容旧参数名）** 时，会调用 `publish-release.yml`：
 
 1. 用 merge commit / SHA 查找关联已合并 PR  
 2. 在该 PR 下发表（或更新）一条 **sticky 评论**，写明完整镜像名 / tag / `docker pull`  
@@ -180,8 +180,9 @@ jobs:
       contents: read
       packages: write
       pull-requests: write
-    uses: iot-daci/template/.github/workflows/java-17.yml@ghcr
+    uses: iot-daci/template/.github/workflows/java.yml@ghcr
     with:
+      java_version: '17'
       workdir: server
       docker_context: server/vpay-starter
       docker_image: com.lz.vpay.server
@@ -513,28 +514,28 @@ jobs:
 
 跑完后在 Actions 运行页打开 **Summary** 查看结果；详细 XML 在 Artifacts。
 
-### Java 25 应用
+### Java 应用
 
-`java-25.yml` 使用 Temurin 25，沿用现有 Docker 镜像构建、推送和 main 分支通知流程。
+`java.yml` 通过 `java_version` 选择 Temurin JDK（默认 `11`，调用方可传入 `17`、`25` 等），沿用现有 Docker 镜像构建、推送和 main 分支通知流程。
 支持 `workdir`、`docker_context`、`docker_image`、`generate_changelog` 和 `GH_TOKEN`。
-可选 `dependencies_workdir` 用于先安装独立 Maven 平台工程；平台 install 和应用 verify 均执行测试。
+支持 `lifecycle`（默认 `package`）、`projects`、`revision` 和 `update_snapshots`（默认 `true`）；应用从 Maven 仓库解析平台依赖。原 Java 25 调用方显式传入 `lifecycle: verify`。
 运行镜像可通过 `JAVA_TOOL_OPTIONS` 配置 JVM 参数，通过 `SPRING_PROFILES_ACTIVE` 配置环境。
-调用方启用前，须先将新模板发布到 `ghcr` 分支。
+调用方启用前，须先将新模板发布到 `ghcr` 分支。旧的按 JDK 版本拆分的模板已删除，所有调用方需同步切换到这两个通用模板。
 
-### Java 25 Maven 发布
+### Java Maven 发布
 
-`java-lib-25.yml` 接收 `workdir`，将该 Maven 工程发布至调用仓库的 GitHub Packages。
+`java-lib.yml` 同样通过 `java_version` 选择 JDK（默认 `11`），支持 `lifecycle`（默认 `deploy`）、`modules`、`revision`、`update_snapshots`（默认 `true`），接收 `workdir`，将该 Maven 工程发布至调用仓库的 GitHub Packages。
 调用任务需授予 `contents: read` 和 `packages: write`，使用内置 `GITHUB_TOKEN` 认证。
-`java-25.yml` 同样配置 Maven `github` server；消费方 POM 的仓库 ID 必须为 `github`。
+`java.yml` 同样配置 Maven `github` server；消费方 POM 的仓库 ID 必须为 `github`。
 Suplax 后端 workflow 使用 `bootstrap_workdir` 先将独立 BOM 安装到本地，再通过 `workdir: yudao-server` 发布完整 Maven reactor（父 POM、BOM、framework、API 和服务模块）。发布成功后才构建镜像；mart-server 从 GitHub Packages 解析平台依赖。
 
 ### Workflow runner 选择
 
 原先使用 Ubicloud 的模板统一提供可选 `runner` 参数，默认仍为 `ubicloud-standard-2`，保持现有调用行为。
-`artifact-zip.yml` 同样默认使用 Ubicloud。Java 25 两个模板保留既有 `ubuntu-latest` 默认值，也支持 `runner` 参数。
+`artifact-zip.yml` 同样默认使用 Ubicloud。两个 Java 模板也默认使用 `ubicloud-standard-2`；调用方通过 `runner` 保留原有选择。
 `auto-sync-gray.yml` 将该参数透传给同步模板。未涉及的轻量检查和通知任务继续使用原有 GitHub 托管 runner。
 
-suplax-mart 调用方显式传入：
+需要 GitHub 托管 runner 的调用方显式传入：
 
 ```yaml
 with:
@@ -545,9 +546,9 @@ vcard、vpay、foundation-platform 无需修改即可保留原有 runner。
 不再使用 `ACTIONS_RUNNER_LABEL` 变量选择 runner。该参数不是在线检测或排队超时回退。
 需先将模板发布到 `ghcr` 分支，再发布调用方变更；已排队的旧任务需要取消并重新触发新运行。
 
-### Java 25 构建测试开关
+### Java 构建测试开关
 
-`java-25.yml` 与 `java-lib-25.yml` 支持布尔参数 `skip_tests`，默认 `true`；需要运行测试时显式传入 `false`。
+`java.yml` 与 `java-lib.yml` 支持布尔参数 `skip_tests`，默认 `true`；需要运行测试时显式传入 `false`。
 调用方设置 `skip_tests: true` 时，所有 Maven 安装、构建及发布步骤传入
 `-DskipTests=true -Dmaven.test.skip=true`，同时跳过测试源码编译和测试执行。
 此参数不会跳过 `src/main/java` 的编译，包括作为依赖发布的测试支持组件。
