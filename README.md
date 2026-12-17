@@ -171,11 +171,26 @@ sudo chown -R <runner-user>:<runner-user> /home/<runner-user>/actions-runner/_wo
 docker pull ghcr.io/iot-daci/com.lz.vcard.admin-portal:20260720102407
 ```
 
-打 Docker 镜像的模板在默认开启通知时**必须**传入 `GH_TOKEN`（推包 + 评 PR）：
+打 Docker 镜像的模板在默认开启通知时**必须**传入 `GH_TOKEN`（推包 + 评 PR）。
+
+在业务仓的调用工作流中添加 `workflow_dispatch`，即可从 Actions → Run workflow 手动构建。手动运行不受 `push` 过滤条件限制，发布任务需同步维护 `if` 中允许的分支和标签。
 
 ```yaml
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, dev, gray]
+    tags: ['v*']
+    paths: ['server/**']
+
 jobs:
   build:
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      github.ref == 'refs/heads/main' ||
+      github.ref == 'refs/heads/dev' ||
+      github.ref == 'refs/heads/gray' ||
+      (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '/'))
     permissions:
       contents: read
       packages: write
