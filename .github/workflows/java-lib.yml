@@ -121,7 +121,11 @@ jobs:
           if [ "$UPDATE_SNAPSHOTS" = true ]; then
             set -- "$@" -U
           fi
-          mvn -B -ntp -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS" "$@" $MAVEN_MODULES \
+          # 发布时显示 Maven 传输记录，其他构建保持精简输出。
+          if [ "$MAVEN_LIFECYCLE" != deploy ]; then
+            set -- "$@" -ntp
+          fi
+          mvn -B -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS" "$@" $MAVEN_MODULES \
             "-DaltDeploymentRepository=github::https://maven.pkg.github.com/${MAVEN_REPOSITORY}"
 
       - name: Summary

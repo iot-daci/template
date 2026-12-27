@@ -42,6 +42,7 @@ class RegistryBuildTests(unittest.TestCase):
                     MAVEN_MODULES='-pl platform-api -am',
                     MAVEN_REPOSITORY='example/platform',
                 )
+                self.assertNotIn('-ntp', args)
                 self.assertIn('install', args)
                 self.assertIn('org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy', args)
                 self.assertIn('-DaltDeploymentRepository=github::https://maven.pkg.github.com/example/platform', args)
@@ -53,6 +54,7 @@ class RegistryBuildTests(unittest.TestCase):
             steps = workflow(name)['jobs']['build']['steps']
             script = next(s['run'] for s in steps if s['name'] == 'Build maven and deploy')
             args = run_maven_step(script, MAVEN_LIFECYCLE='verify', MAVEN_MODULES='', MAVEN_REPOSITORY='example/platform')
+            self.assertIn('-ntp', args)
             self.assertIn('verify', args)
             self.assertFalse(any('maven-deploy-plugin' in arg for arg in args))
 
