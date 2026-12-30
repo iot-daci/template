@@ -1,0 +1,27 @@
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <localRepository>${env.RUNNER_TEMP}/maven-repository</localRepository>
+  <servers>
+    <server>
+      <id>github</id>
+      <username>${env.MAVEN_USERNAME}</username>
+      <password>${env.MAVEN_AUTH_TOKEN}</password>
+    </server>
+  </servers>
+  <!-- Central 优先解析正式版。私有仓库地址和快照策略沿用项目 POM。 -->
+  <profiles>
+    <profile>
+      <id>ci-central-first</id>
+      <repositories>
+        <repository>
+          <id>central</id>
+          <url>https://repo.maven.apache.org/maven2</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
+    </profile>
+  </profiles>
+  <activeProfiles>
+    <activeProfile>ci-central-first</activeProfile>
+  </activeProfiles>
+</settings>

@@ -50,15 +50,9 @@ runs:
         echo "MAVEN_USERNAME=$PACKAGES_USERNAME" >> "$GITHUB_ENV"
 
     - name: Set up Java 17 and GitHub Packages
-      uses: actions/setup-java@v4
+      uses: iot-daci/template/.github/actions/java-maven@ghcr
       with:
-        distribution: temurin
         java-version: '17'
-        cache: maven
-        cache-dependency-path: '**/pom.xml'
-        server-id: github
-        server-username: MAVEN_USERNAME
-        server-password: MAVEN_AUTH_TOKEN
 
     - name: SpotBugs + FindSecBugs
       shell: bash
@@ -67,7 +61,7 @@ runs:
         MODULES: ${{ inputs.modules }}
       run: |
         cd "$WORKDIR"
-        mvn -B -ntp -U -DskipTests compile spotbugs:spotbugs $MODULES
+        mvn -s "$CI_MAVEN_SETTINGS" -B -ntp -U -DskipTests compile spotbugs:spotbugs $MODULES
 
     - name: Upload SpotBugs reports
       if: always() && !cancelled()

@@ -99,7 +99,7 @@ DOCKER_PASSWORD=your-acr-pass
 
 | CI | 缓存内容与失效依据 |
 | --- | --- |
-| Java 11/17/25 应用、库发布、单测、SpotBugs | `setup-java` 的 Maven 仓库缓存，以全部 `pom.xml` 为依赖指纹，使用官方恢复策略；SNAPSHOT 仍检查更新 |
+| Java 11/17/25 应用、库发布、单测、SpotBugs | 共享 `java-maven` Action 按缓存版本、OS、架构、JDK、settings.xml 和项目 Maven 文件生成键，保留 SNAPSHOT 更新策略 |
 | JS 构建、npm 发布 | 在安装 pnpm 前恢复 npm 下载缓存和固定 pnpm store；按 OS、架构、Node/pnpm 版本、manifest/lockfile 定位，锁文件变更可回退到同工具版本的缓存 |
 | JS 单测 | 缓存 npm、pnpm store、Corepack 包管理器下载及 Yarn 缓存；安装和测试仍正常执行 |
 | Docker（Java/JS/C++/纯 Docker 共用） | 当前分支及备用分支的 registry 多阶段缓存，加已有 inline cache |
@@ -108,6 +108,8 @@ DOCKER_PASSWORD=your-acr-pass
 | Python API 测试 | `setup-python` 缓存 pip 下载，依赖指纹为指定 requirements 文件 |
 | 文档审查 CLI | npm 下载缓存按实际 CLI 版本和 Node 22、OS/架构更新；没有文档改动时跳过安装与缓存步骤 |
 | PR 校验、评论、分支同步、ZIP 打包 | 没有需要跨运行复用的依赖安装阶段，直接执行 |
+
+Java 构建通过 `-s` 指定公共 settings.xml，正式版依赖优先查询 Central，GitHub Packages 地址沿用项目 POM。仅缓存 `RUNNER_TEMP/maven-repository`，认证信息通过环境变量读取。首次切换到 `maven-v2` 时冷启动，旧缓存自然过期。变更公共 settings.xml 会自动隔离缓存。如需强制重建，同步修改 java-maven 中 key 和 restore-keys 的版本前缀。
 
 缓存命中后仍执行依赖安装校验和构建，不缓存认证文件或用旧 `dist`/`target` 代替当前源码构建。首次运行通常为冷缓存；实际命中率和耗时在 Actions 的 cache 日志及 C++ 的 `Compiler cache statistics` 步骤查看。
 

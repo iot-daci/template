@@ -1,0 +1,31 @@
+name: Set up Java and Maven
+description: Configure Central, GitHub Packages authentication and an isolated dependency cache
+inputs:
+  java-version:
+    description: Temurin Java version
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Set up Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}
+        overwrite-settings: false
+
+    - name: Select Maven settings and cache generation
+      id: config
+      shell: bash
+      run: |
+        settings="$GITHUB_ACTION_PATH/settings.xml"
+        echo "CI_MAVEN_SETTINGS=$settings" >> "$GITHUB_ENV"
+        echo "fingerprint=$(sha256sum "$settings" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Maven repository
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/maven-repository
+        key: maven-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.java-version }}-${{ steps.config.outputs.fingerprint }}-${{ hashFiles('**/pom.xml', '**/.mvn/maven.config', '**/.mvn/extensions.xml') }}
+        restore-keys: |
+          maven-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.java-version }}-${{ steps.config.outputs.fingerprint }}-

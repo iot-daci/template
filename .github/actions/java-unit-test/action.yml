@@ -36,22 +36,16 @@ runs:
         echo "MAVEN_USERNAME=$PACKAGES_USERNAME" >> "$GITHUB_ENV"
 
     - name: Set up Java 17 and GitHub Packages
-      uses: actions/setup-java@v4
+      uses: iot-daci/template/.github/actions/java-maven@ghcr
       with:
-        distribution: temurin
         java-version: '17'
-        cache: maven
-        cache-dependency-path: '**/pom.xml'
-        server-id: github
-        server-username: MAVEN_USERNAME
-        server-password: MAVEN_AUTH_TOKEN
 
     - name: Run unit tests with JaCoCo
       shell: bash
       env:
         WORKDIR: ${{ inputs.workdir }}
         MODULES: ${{ inputs.modules }}
-      run: cd "$WORKDIR" && mvn -B -ntp -U clean test $MODULES
+      run: cd "$WORKDIR" && mvn -s "$CI_MAVEN_SETTINGS" -B -ntp -U clean test $MODULES
 
     - name: JaCoCo coverage summary
       if: always() && !cancelled()

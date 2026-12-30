@@ -6,6 +6,7 @@ Run: python3 tests/build-registry.test.py (requires PyYAML).
 import os
 import subprocess
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import yaml
@@ -98,18 +99,38 @@ class RegistryBuildTests(unittest.TestCase):
                     self.assertNotIn('-U', args)
 
     def test_java_auth_is_external_and_cache_excludes_settings(self):
-        for name in ['java.yml', 'java-lib.yml']:
-            with self.subTest(workflow=name):
-                data = workflow(name)
-                job = next(job for job in data['jobs'].values() if 'steps' in job)
-                self.assertNotIn('container', job)
-                self.assertIn('MAVEN_AUTH_TOKEN', job['env'])
-                setup = next(s for s in job['steps'] if s.get('uses', '').startswith('actions/setup-java@'))
-                self.assertEqual(setup['with']['server-id'], 'github')
-                self.assertEqual(setup['with']['server-password'], 'MAVEN_AUTH_TOKEN')
-                self.assertEqual(setup['with']['cache'], 'maven')
-                self.assertEqual(setup['with']['java-version'], '${{ inputs.java_version }}')
-                self.assertFalse(any(s.get('with', {}).get('path') in ['/root/.m2', '~/.m2'] for s in job['steps']))
+        actions = ROOT / '.github/actions'
+        setup = 'iot-daci/template/.github/actions/java-maven@ghcr'
+        for name in ['java.yml', 'java-lib.yml', 'java-unit-test', 'java-spotbugs']:
+            with self.subTest(entry=name):
+                if name.endswith('.yml'):
+                    job = workflow(name)['jobs']['build']
+                    self.assertIn('MAVEN_AUTH_TOKEN', job['env'])
+                    steps = job['steps']
+                    version = '${{ inputs.java_version }}'
+                else:
+                    steps = yaml.safe_load((actions / name / 'action.yml').read_text())['runs']['steps']
+                    version = '17'
+                java = next(step for step in steps if step.get('uses') == setup)
+                self.assertEqual(java['with']['java-version'], version)
+                commands = [s['run'] for s in steps if 'mvn ' in s.get('run', '')]
+                self.assertTrue(commands)
+                for command in commands:
+                    self.assertIn('mvn -s "$CI_MAVEN_SETTINGS"', command)
+
+        folder = actions / 'java-maven'
+        steps = yaml.safe_load((folder / 'action.yml').read_text())['runs']['steps']
+        cache = next(s['with'] for s in steps if s.get('uses', '').startswith('actions/cache@'))
+        self.assertEqual(cache['path'], '${{ runner.temp }}/maven-repository')
+        self.assertEqual(cache['restore-keys'].strip(), cache['key'].split('${{ hashFiles')[0])
+        self.assertIn('steps.config.outputs.fingerprint', cache['restore-keys'])
+        self.assertIn('pom.xml', cache['key'])
+        settings = ET.parse(folder / 'settings.xml')
+        self.assertEqual(settings.findtext('{*}localRepository'), '${env.RUNNER_TEMP}/maven-repository')
+        self.assertEqual(settings.findtext('.//{*}server/{*}id'), 'github')
+        self.assertEqual(settings.findtext('.//{*}server/{*}password'), '${env.MAVEN_AUTH_TOKEN}')
+        self.assertEqual(settings.findtext('.//{*}repository/{*}id'), 'central')
+        self.assertEqual(settings.findtext('.//{*}snapshots/{*}enabled'), 'false')
 
     def test_node_uses_scoped_registry_and_public_package_manager_install(self):
         for name in ['js.yml', 'npm-publish.yml']:

@@ -81,15 +81,9 @@ jobs:
         run: echo "BRANCH=$(echo $GITHUB_REF | cut -d'/' -f 3)" >> $GITHUB_ENV
 
       - name: Set up Java and GitHub Packages
-        uses: actions/setup-java@v4
+        uses: iot-daci/template/.github/actions/java-maven@ghcr
         with:
-          distribution: temurin
           java-version: ${{ inputs.java_version }}
-          cache: maven
-          cache-dependency-path: '**/pom.xml'
-          server-id: github
-          server-username: MAVEN_USERNAME
-          server-password: MAVEN_AUTH_TOKEN
 
       - name: Bootstrap BOM
         if: inputs.bootstrap_workdir != ''
@@ -99,7 +93,7 @@ jobs:
           if [ -n "$MAVEN_REVISION" ]; then
             set -- "-Drevision=$MAVEN_REVISION"
           fi
-          mvn -B -ntp "$@" install -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS"
+          mvn -s "$CI_MAVEN_SETTINGS" -B -ntp "$@" install -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS"
 
       # 编译部署maven
       - name: Build maven and deploy
@@ -125,7 +119,7 @@ jobs:
           if [ "$MAVEN_LIFECYCLE" != deploy ]; then
             set -- "$@" -ntp
           fi
-          mvn -B -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS" "$@" $MAVEN_MODULES \
+          mvn -s "$CI_MAVEN_SETTINGS" -B -DskipTests="$SKIP_TESTS" -Dmaven.test.skip="$SKIP_TESTS" "$@" $MAVEN_MODULES \
             "-DaltDeploymentRepository=github::https://maven.pkg.github.com/${MAVEN_REPOSITORY}"
 
       - name: Summary
